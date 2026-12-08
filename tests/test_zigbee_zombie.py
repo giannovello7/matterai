@@ -31,15 +31,20 @@ def _talk(wd: Watchdog, start, n: int, every_s: int = 60) -> None:
         wd.on_device(BASE, "Presence baño", now=start + timedelta(seconds=i * every_s))
 
 
+def _steady(wd: Watchdog, until) -> None:
+    """25 horas seguidas con un mensaje por minuto (sensores de presencia) hasta `until`."""
+    _talk(wd, until - timedelta(hours=25), 25 * 60 + 1)
+
+
 async def _run(wd: Watchdog, now) -> None:
     t = wd.tracked["zigbee2mqtt"]
     await wd._async_service(wd._client(), t, now, 1, False)
 
 
 async def test_casa_que_habla_y_se_calla_se_reinicia(hass) -> None:
-    wd, client = _wd(hass)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
-    _talk(wd, now - timedelta(minutes=80), 60)  # un mensaje por minuto hasta hace 20 min
+    _steady(wd, now - timedelta(minutes=20))  # constante hasta hace 20 min
     assert wd.talks(BASE, now)
     await _run(wd, now)
     client.addons.restart_addon.assert_awaited_once_with("45df7312_zigbee2mqtt")
@@ -49,16 +54,16 @@ async def test_casa_que_habla_y_se_calla_se_reinicia(hass) -> None:
 
 
 async def test_sigue_hablando_no_se_toca(hass) -> None:
-    wd, client = _wd(hass)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
-    _talk(wd, now - timedelta(minutes=60), 58)  # el último hace 2 min
+    _steady(wd, now - timedelta(minutes=2))  # el último hace 2 min
     await _run(wd, now)
     client.addons.restart_addon.assert_not_awaited()
     assert wd.tracked["zigbee2mqtt"].status == OK
 
 
 async def test_casa_callada_no_se_reinicia(hass) -> None:
-    wd, client = _wd(hass)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
     _talk(wd, now - timedelta(hours=2), 5, every_s=900)  # pocos equipos a pila: silencio normal
     await _run(wd, now)
@@ -66,7 +71,7 @@ async def test_casa_callada_no_se_reinicia(hass) -> None:
 
 
 async def test_ordenes_y_retenidos_no_cuentan(hass) -> None:
-    wd, _ = _wd(hass)
+    wd, _ = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
     for sub in ("bridge/state", "luz/set", "luz/availability", "luz/get"):
         wd.on_device(BASE, sub, now=now)
@@ -75,18 +80,18 @@ async def test_ordenes_y_retenidos_no_cuentan(hass) -> None:
 
 
 async def test_no_en_los_primeros_minutos(hass) -> None:
-    wd, client = _wd(hass)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
-    _talk(wd, now - timedelta(minutes=80), 60)
+    _steady(wd, now - timedelta(minutes=20))
     wd.started_at = now - timedelta(minutes=4)  # recién arrancó HA
     await _run(wd, now)
     client.addons.restart_addon.assert_not_awaited()
 
 
 async def test_freno_30_min_y_tres_en_dos_horas(hass) -> None:
-    wd, client = _wd(hass, hours_ago=5)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
-    _talk(wd, now - timedelta(minutes=80), 60)
+    _steady(wd, now - timedelta(minutes=20))
     t = wd.tracked["zigbee2mqtt"]
     await _run(wd, now)  # 1.º
     assert client.addons.restart_addon.await_count == 1
@@ -103,9 +108,9 @@ async def test_freno_30_min_y_tres_en_dos_horas(hass) -> None:
 
 
 async def test_vuelve_y_avisa_que_se_reinicio(hass) -> None:
-    wd, client = _wd(hass)
+    wd, client = _wd(hass, hours_ago=30)
     now = dt_util.utcnow()
-    _talk(wd, now - timedelta(minutes=80), 60)
+    _steady(wd, now - timedelta(minutes=20))
     await _run(wd, now)
     wd.on_device(BASE, "Presence baño", now=now + timedelta(minutes=2))  # volvió
     await _run(wd, now + timedelta(minutes=3))
@@ -113,3 +118,25 @@ async def test_vuelve_y_avisa_que_se_reinicio(hass) -> None:
     notes = [a for a in wd.alerts() if a["key"].endswith(":zombie")]
     assert notes and "se reinició solo" in notes[0]["text"] and notes[0]["level"] == "warning"
     assert wd.as_dict()["services"][0]["zombie_restarts"] == 1
+
+
+async def test_casa_de_switches_de_noche_no_se_reinicia(hass) -> None:
+    """Mucho uso de día (60 mensajes por hora) y a la noche nada: el silencio es normal, no se toca."""
+    wd, client = _wd(hass, hours_ago=30)
+    now = dt_util.utcnow()
+    _talk(wd, now - timedelta(hours=8), 300)  # de 8 a 3 horas atrás: uno por minuto
+    assert not wd.talks(BASE, now)
+    await _run(wd, now)
+    client.addons.restart_addon.assert_not_awaited()
+
+
+async def test_un_silencio_normal_hace_olvidar(hass) -> None:
+    """Aprendió que era constante, pero un día hubo 20 min de silencio y volvió solo: deja de vigilar."""
+    wd, client = _wd(hass, hours_ago=30)
+    now = dt_util.utcnow()
+    _steady(wd, now - timedelta(minutes=40))
+    assert wd.talks(BASE, now)
+    wd.on_device(BASE, "Llave cocina", now=now - timedelta(minutes=20))  # 20 min callada y volvió sola
+    assert not wd.talks(BASE, now)
+    await _run(wd, now)
+    client.addons.restart_addon.assert_not_awaited()

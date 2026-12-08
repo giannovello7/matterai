@@ -13,8 +13,11 @@ Cómo decide (cada minuto, y al momento si Zigbee2MQTT avisa que se desconectó)
 - Primero se recuperan las dependencias (Mosquitto antes que Zigbee2MQTT).
 - Zigbee2MQTT «zombie»: el coordinador perdió la red pero Zigbee2MQTT sigue «online» y no da error;
   simplemente no llega nada de ningún equipo. Se escucha todo lo que publican los equipos
-  (<base_topic>/<equipo>) y, si la casa suele hablar (20 mensajes o más por hora) y pasan 10 minutos
-  sin nada, se reinicia. Nunca en los primeros minutos después de iniciar HA o de reiniciarlo.
+  (<base_topic>/<equipo>). Sólo se vigila en las casas con tráfico CONSTANTE: 24 horas seguidas, de
+  día y de noche, sin pasar nunca 5 minutos sin mensajes (sensores de presencia, medidores, etc.).
+  Una casa de switches está callada a la noche: ahí no se aplica (no hay forma de distinguir
+  «nadie toca nada» de «se cayó»). Si alguna vez hay 5 minutos de silencio normal, deja de vigilar y
+  vuelve a aprender. En las que sí: 10 minutos sin nada → se reinicia. Nunca en los primeros minutos después de iniciar HA o de reiniciarlo.
   Como mucho un reinicio cada 30 minutos; si ya van 3 en 2 horas, deja de reiniciar y avisa
   «Zigbee caído, revisar el coordinador». Cada reinicio queda contado y se avisa al panel central.
 - Si el coordinador Zigbee (SLZB-06 / SMLIGHT) no responde, no se reinicia Zigbee2MQTT: no
@@ -42,7 +45,6 @@ se crea un aviso en Reparaciones si un servicio sigue caído más de 20 minutos.
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -77,8 +79,9 @@ UPDATE_RECENT = timedelta(hours=24)
 MAINTENANCE_DEFAULT = 60  # minutos
 # Zigbee2MQTT «zombie»: online, sin errores, pero no llega nada de ningún equipo
 ZOMBIE_SILENCE = timedelta(minutes=10)  # sin mensajes de ningún equipo
-ZOMBIE_LEARN = 20  # mensajes en una hora para saber que la casa «habla» (si no, el silencio es normal)
-ZOMBIE_REMEMBER = timedelta(days=7)  # lo aprendido vale aunque se reinicie HA
+ZOMBIE_STEADY_GAP = timedelta(minutes=5)  # el silencio más largo que puede tener una casa «constante»
+ZOMBIE_LEARN_FOR = timedelta(hours=24)  # tanto tiempo seguido sin pasar ese silencio (día y noche)
+ZOMBIE_REMEMBER = timedelta(days=7)  # lo aprendido vale aunque se reinicie HA (se olvida al primer silencio normal)
 ZOMBIE_GAP = timedelta(minutes=30)  # como mucho un reinicio cada 30 minutos
 ZOMBIE_MAX, ZOMBIE_WINDOW = 3, timedelta(hours=2)  # 3 reinicios en 2 horas → deja de reiniciar
 ZOMBIE_NOTE_FOR = timedelta(minutes=30)  # el aviso «lo reinicié» queda este rato (el panel central avisa a los 10)
@@ -184,7 +187,8 @@ class Watchdog:
         self.data = (await self._store.async_load()) or self.data
         self.data.setdefault("services", {})
         self.data.setdefault("integrations", {})
-        self.data.setdefault("zigbee_habla", {})
+        self.data.pop("zigbee_habla", None)  # criterio viejo (2.42.0): mensajes por hora, no alcanzaba
+        self.data.setdefault("zigbee_constante", {})
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, CHECK_EVERY))
         await self._async_subscribe_mqtt()
         self.hass.async_create_background_task(self.async_check(), "matterai_watchdog_first")
@@ -263,7 +267,7 @@ class Watchdog:
     def _listen_devices(self, base: str) -> None:
         if base in self.traffic:
             return
-        self.traffic[base] = {"last": None, "times": deque(maxlen=5000), "sub_at": dt_util.utcnow()}
+        self.traffic[base] = {"last": None, "sub_at": dt_util.utcnow()}
         if "mqtt" not in self.hass.config.components:
             return
 
@@ -288,20 +292,27 @@ class Watchdog:
             return
         self._listen_devices(base)
         tr, now = self.traffic[base], now or dt_util.utcnow()
+        last, steady = tr.get("last"), self.data.setdefault("zigbee_constante", {})
         tr["last"] = now
-        times = tr["times"]
-        times.append(now)
-        while times and now - times[0] > timedelta(hours=1):
-            times.popleft()
-        if len(times) >= ZOMBIE_LEARN:
-            prev = _dt(self.data.setdefault("zigbee_habla", {}).get(base))
+        if last is None or now - last > ZOMBIE_STEADY_GAP:
+            # un silencio largo que terminó solo (sin que lo reiniciáramos) es normal en esta casa: no es «constante»
+            restarted = tr.get("restarted_at")
+            if last is not None and not (restarted and last <= restarted <= now) and base in steady:
+                steady.pop(base, None)
+                self._save()
+                _LOGGER.info("Zigbee2MQTT «%s»: hubo %s sin mensajes y volvió solo; no se vigila el silencio hasta aprender de nuevo",
+                             base, now - last)
+            tr["obs_from"] = now
+            return
+        if now - tr.get("obs_from", now) >= ZOMBIE_LEARN_FOR:
+            prev = _dt(steady.get(base))
             if not prev or now - prev > timedelta(hours=1):
-                self.data["zigbee_habla"][base] = now.isoformat()
+                steady[base] = now.isoformat()
                 self._save()
 
     def talks(self, base: str, now: datetime) -> bool:
-        """¿Esta casa suele recibir mensajes seguido? (una casa con pocos equipos a pila puede estar callada horas)."""
-        seen = _dt(self.data.get("zigbee_habla", {}).get(base))
+        """¿Esta casa recibe mensajes sin parar, día y noche? (una de switches puede estar callada horas)."""
+        seen = _dt(self.data.get("zigbee_constante", {}).get(base))
         return bool(seen and now - seen < ZOMBIE_REMEMBER)
 
     def _zombie(self, t: Tracked, base: str, b: dict[str, Any], now: datetime) -> tuple[bool | None, str, str] | None:
@@ -712,6 +723,8 @@ class Watchdog:
             s.update(attempts=attempts, last_action=f"{action} ({result})", last_action_at=now.isoformat(),
                      next_try=(now + timedelta(seconds=wait)).isoformat(), restarts=s.get("restarts", 0) + 1)
             if action == "zombie":
+                for tr in self.traffic.values():
+                    tr["restarted_at"] = now
                 s.setdefault("zombie_at", []).append(now.isoformat())
                 s["zombie_total"] = s.get("zombie_total", 0) + 1
                 s["zombie_last"] = {"at": now.isoformat(), "why": why, "result": result}
