@@ -11,6 +11,12 @@ Cómo decide (cada minuto, y al momento si Zigbee2MQTT avisa que se desconectó)
 - Zigbee2MQTT además tiene que estar «online» en MQTT (<base_topic>/bridge/state). El base_topic
   se descubre solo escuchando MQTT. Si está andando pero offline más de 3 minutos, se reinicia.
 - Primero se recuperan las dependencias (Mosquitto antes que Zigbee2MQTT).
+- Zigbee2MQTT «zombie»: el coordinador perdió la red pero Zigbee2MQTT sigue «online» y no da error;
+  simplemente no llega nada de ningún equipo. Se escucha todo lo que publican los equipos
+  (<base_topic>/<equipo>) y, si la casa suele hablar (20 mensajes o más por hora) y pasan 10 minutos
+  sin nada, se reinicia. Nunca en los primeros minutos después de iniciar HA o de reiniciarlo.
+  Como mucho un reinicio cada 30 minutos; si ya van 3 en 2 horas, deja de reiniciar y avisa
+  «Zigbee caído, revisar el coordinador». Cada reinicio queda contado y se avisa al panel central.
 - Si el coordinador Zigbee (SLZB-06 / SMLIGHT) no responde, no se reinicia Zigbee2MQTT: no
   serviría. Se espera y se avisa.
 - Backoff entre intentos (1 → 2 → 5 → 15 → 30 → 60 min) y nunca dos acciones a la vez sobre el
@@ -36,6 +42,7 @@ se crea un aviso en Reparaciones si un servicio sigue caído más de 20 minutos.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -68,6 +75,13 @@ ALERT_AFTER = timedelta(minutes=5)  # recién ahí va al panel central (que espe
 REPAIR_AFTER = timedelta(minutes=20)
 UPDATE_RECENT = timedelta(hours=24)
 MAINTENANCE_DEFAULT = 60  # minutos
+# Zigbee2MQTT «zombie»: online, sin errores, pero no llega nada de ningún equipo
+ZOMBIE_SILENCE = timedelta(minutes=10)  # sin mensajes de ningún equipo
+ZOMBIE_LEARN = 20  # mensajes en una hora para saber que la casa «habla» (si no, el silencio es normal)
+ZOMBIE_REMEMBER = timedelta(days=7)  # lo aprendido vale aunque se reinicie HA
+ZOMBIE_GAP = timedelta(minutes=30)  # como mucho un reinicio cada 30 minutos
+ZOMBIE_MAX, ZOMBIE_WINDOW = 3, timedelta(hours=2)  # 3 reinicios en 2 horas → deja de reiniciar
+ZOMBIE_NOTE_FOR = timedelta(minutes=30)  # el aviso «lo reinicié» queda este rato (el panel central avisa a los 10)
 
 OK, RECOVERING, WAIT_HW, WAIT_DEP, DOWN, MANUAL, MAINT, UNKNOWN = (
     "ok", "recuperando", "esperando_hardware", "esperando_dependencia", "caido", "atencion_manual", "mantenimiento", "sin_datos")
@@ -163,12 +177,14 @@ class Watchdog:
         self._unsubs: list[Callable[[], None]] = []
         self._check_lock = asyncio.Lock()
         self._pending_check = None
+        self.traffic: dict[str, dict[str, Any]] = {}  # base_topic → {last, times, sub_at}: lo que publican los equipos
 
     # ------------------------------------------------------------ ciclo de vida
     async def async_start(self) -> None:
         self.data = (await self._store.async_load()) or self.data
         self.data.setdefault("services", {})
         self.data.setdefault("integrations", {})
+        self.data.setdefault("zigbee_habla", {})
         self._unsubs.append(async_track_time_interval(self.hass, self._tick, CHECK_EVERY))
         await self._async_subscribe_mqtt()
         self.hass.async_create_background_task(self.async_check(), "matterai_watchdog_first")
@@ -233,6 +249,7 @@ class Watchdog:
             return
         self.bridges[base] = {"state": state, "since": dt_util.utcnow()}
         _LOGGER.info("Zigbee2MQTT «%s»: %s", base, state)
+        self._listen_devices(base)
         if state == "offline":
             # que no espere al próximo minuto: revisar cuando se cumpla el margen de «offline sostenido»
             if self._pending_check:
@@ -240,6 +257,73 @@ class Watchdog:
             self._pending_check = async_call_later(self.hass, OFFLINE_FOR.total_seconds() + 5, self._delayed_check)
         else:
             self.hass.async_create_task(self.async_check())
+
+    # ------------------------------------------------------------ MQTT: lo que publican los equipos (para el «zombie»)
+    @callback
+    def _listen_devices(self, base: str) -> None:
+        if base in self.traffic:
+            return
+        self.traffic[base] = {"last": None, "times": deque(maxlen=5000), "sub_at": dt_util.utcnow()}
+        if "mqtt" not in self.hass.config.components:
+            return
+
+        async def _sub() -> None:
+            try:
+                from homeassistant.components import mqtt  # noqa: PLC0415
+
+                self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{base}/#", lambda m: self._on_device_msg(base, m)))
+            except Exception:  # noqa: BLE001 - sin esto no se detecta el «zombie», lo demás sigue igual
+                _LOGGER.debug("No se pudo escuchar a los equipos de «%s»", base, exc_info=True)
+
+        self.hass.async_create_background_task(_sub(), f"matterai_watchdog_sub_{base}")
+
+    @callback
+    def _on_device_msg(self, base: str, msg) -> None:
+        self.on_device(base, str(msg.topic)[len(base) + 1:], bool(getattr(msg, "retain", False)))
+
+    @callback
+    def on_device(self, base: str, sub: str, retain: bool = False, now: datetime | None = None) -> None:
+        """Llegó algo de un equipo Zigbee (no del propio Zigbee2MQTT ni una orden de HA)."""
+        if retain or not sub or sub.startswith("bridge") or sub.endswith(("/set", "/get", "/availability")) or "/set/" in sub:
+            return
+        self._listen_devices(base)
+        tr, now = self.traffic[base], now or dt_util.utcnow()
+        tr["last"] = now
+        times = tr["times"]
+        times.append(now)
+        while times and now - times[0] > timedelta(hours=1):
+            times.popleft()
+        if len(times) >= ZOMBIE_LEARN:
+            prev = _dt(self.data.setdefault("zigbee_habla", {}).get(base))
+            if not prev or now - prev > timedelta(hours=1):
+                self.data["zigbee_habla"][base] = now.isoformat()
+                self._save()
+
+    def talks(self, base: str, now: datetime) -> bool:
+        """¿Esta casa suele recibir mensajes seguido? (una casa con pocos equipos a pila puede estar callada horas)."""
+        seen = _dt(self.data.get("zigbee_habla", {}).get(base))
+        return bool(seen and now - seen < ZOMBIE_REMEMBER)
+
+    def _zombie(self, t: Tracked, base: str, b: dict[str, Any], now: datetime) -> tuple[bool | None, str, str] | None:
+        """Online pero mudo: el coordinador perdió la red y Zigbee2MQTT no se da cuenta."""
+        if not self.talks(base, now):
+            return None
+        tr = self.traffic.get(base) or {}
+        s = self._svc(t.key)
+        last = tr.get("last")
+        done = [d for d in (_dt(x) for x in s.get("zombie_at", [])) if d]
+        restarted = done[-1] if done else None
+        # desde cuándo se puede contar el silencio: no en los primeros minutos de HA ni recién reiniciado
+        refs = [self.started_at, b["since"], tr.get("sub_at") or self.started_at, _dt(s.get("last_action_at")) or self.started_at]
+        ref = max(refs)
+        quiet_from = max(last, ref) if last else ref
+        if restarted and (last is None or last < restarted) and now - restarted < ZOMBIE_GAP:
+            hora = dt_util.as_local(restarted).strftime("%H:%M")
+            return None, f"lo reinicié a las {hora} porque no llegaba nada de los equipos Zigbee; esperando que vuelvan", ""
+        if now - quiet_from >= ZOMBIE_SILENCE:
+            mins = int((now - (last or quiet_from)).total_seconds() // 60)
+            return False, f"dice estar conectado pero hace {mins} min que no llega nada de ningún equipo Zigbee (el coordinador perdió la red)", "zombie"
+        return None
 
     @callback
     def _delayed_check(self, _now) -> None:
@@ -265,17 +349,20 @@ class Watchdog:
 
     def _bridge_for(self, t: Tracked, z2m_count: int) -> dict[str, Any] | None:
         """El estado MQTT de este Zigbee2MQTT. Con un solo Z2M y un solo base_topic, son el mismo."""
+        return self._bridge_pick(t, z2m_count)[1]
+
+    def _bridge_pick(self, t: Tracked, z2m_count: int) -> tuple[str | None, dict[str, Any] | None]:
         bridges = self.live_bridges(z2m_count)
         if not bridges:
-            return None
+            return None, None
         if z2m_count == 1 and len(bridges) == 1:
-            return next(iter(bridges.values()))
+            return next(iter(bridges.items()))
         # varios: se busca un base_topic que se parezca al nombre del complemento
         for base, b in bridges.items():
             if base.split("-")[-1] in t.slug or base in t.slug:
-                return b
-        offline = [b for b in bridges.values() if b["state"] == "offline"]
-        return offline[0] if offline else next(iter(bridges.values()))
+                return base, b
+        offline = [(k, b) for k, b in bridges.items() if b["state"] == "offline"]
+        return offline[0] if offline else next(iter(bridges.items()))
 
     # ------------------------------------------------------------ coordinador (SLZB-06 / SMLIGHT)
     def coordinator_ok(self) -> tuple[bool, str]:
@@ -495,7 +582,7 @@ class Watchdog:
                     return False, f"anda pero la dirección remota no responde: {r['detail']}", "restart"
                 return None, "acceso remoto sin respuesta hace poco", ""
         if t.sdef.mqtt_bridge and ("mqtt" in self.hass.config.components or self.bridges):
-            b = self._bridge_for(t, z2m_count)
+            base, b = self._bridge_pick(t, z2m_count)
             if b is None:
                 started = self._svc(t.key).get("last_action_at")
                 ref = max(self.started_at, _dt(started) or self.started_at)
@@ -506,6 +593,9 @@ class Watchdog:
                 if now - b["since"] >= OFFLINE_FOR:
                     return False, "anda pero está desconectado de la red Zigbee (offline)", "restart"
                 return None, "offline hace poco", ""
+            z = self._zombie(t, base, b, now) if base else None
+            if z:
+                return z
         return True, "", ""
 
     def _integration_healthy(self, t: Tracked, now: datetime) -> tuple[bool | None, str, str]:
@@ -586,6 +676,16 @@ class Watchdog:
         if action == "manual":
             t.status = MANUAL
             return
+        if action == "zombie":
+            done = [x for x in s.get("zombie_at", []) if (_dt(x) and now - _dt(x) < ZOMBIE_WINDOW)]
+            s["zombie_at"] = done
+            if len(done) >= ZOMBIE_MAX:
+                t.status = MANUAL
+                t.detail = f"Zigbee caído, revisar el coordinador: {why}. Ya lo reinicié {len(done)} veces en 2 horas y no se arregló"
+                return
+            if done and now - _dt(done[-1]) < ZOMBIE_GAP:
+                t.status = RECOVERING
+                return
         nxt = _dt(s.get("next_try"))
         if nxt and now < nxt and not force:
             t.status = MANUAL if s.get("attempts", 0) >= MANUAL_AFTER else RECOVERING
@@ -611,6 +711,10 @@ class Watchdog:
             wait = BACKOFF[min(attempts - 1, len(BACKOFF) - 1)] if attempts < MANUAL_AFTER else 3600
             s.update(attempts=attempts, last_action=f"{action} ({result})", last_action_at=now.isoformat(),
                      next_try=(now + timedelta(seconds=wait)).isoformat(), restarts=s.get("restarts", 0) + 1)
+            if action == "zombie":
+                s.setdefault("zombie_at", []).append(now.isoformat())
+                s["zombie_total"] = s.get("zombie_total", 0) + 1
+                s["zombie_last"] = {"at": now.isoformat(), "why": why, "result": result}
             # después de actuar, se le da tiempo antes de volver a contar la falla
             if t.sdef.remote_probe and self.remote and self.remote["kind"] == "tunnel":
                 self.remote["since"] = now
@@ -639,6 +743,13 @@ class Watchdog:
         for t in self.tracked.values():
             s = self._svc(t.key)
             since = _dt(s.get("down_since"))
+            z = s.get("zombie_last") or {}
+            z_at = _dt(z.get("at"))
+            if t.status == OK and z_at and now - z_at < ZOMBIE_NOTE_FOR:
+                hora = dt_util.as_local(z_at).strftime("%H:%M")
+                out.append({"level": "warning", "key": f"watchdog:{t.key}:zombie",
+                            "text": f"{t.name} se reinició solo a las {hora}: no llegaba nada de los equipos Zigbee hace 10 minutos (el coordinador perdió la red). Ya volvió a andar. Reinicios por esto: {s.get('zombie_total', 0)}."[:300],
+                            "go": "panel:wd"})
             if t.status in (OK, UNKNOWN) or not since or now - since < ALERT_AFTER:
                 continue
             mins = int((now - since).total_seconds() // 60)
@@ -676,6 +787,7 @@ class Watchdog:
                 "down_since": s.get("down_since"), "attempts": s.get("attempts", 0), "restarts": s.get("restarts", 0),
                 "last_action": s.get("last_action"), "last_action_at": s.get("last_action_at"),
                 "last_down_secs": s.get("last_down_secs"), "recovered_at": s.get("recovered_at"),
+                "zombie_restarts": s.get("zombie_total", 0), "zombie_last": s.get("zombie_last"),
                 "update_note": self.update_note(t).strip(),
             })
         return {

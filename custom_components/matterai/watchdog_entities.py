@@ -120,7 +120,7 @@ class ServiceStatus(_Base, SensorEntity):
         return {
             "detalle": t.detail, "complemento": t.slug, "estado_complemento": t.addon_state, "version": t.version,
             "caido_desde": s.get("down_since"), "intentos": s.get("attempts", 0), "ultima_accion": s.get("last_action"),
-            "ultima_accion_el": s.get("last_action_at"), "reinicios_automaticos": s.get("restarts", 0),
+            "ultima_accion_el": s.get("last_action_at"), "reinicios_automaticos": s.get("restarts", 0), "reinicios_por_zigbee_mudo": s.get("zombie_total", 0),
         }
 
 
