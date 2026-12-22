@@ -1180,6 +1180,7 @@
   }
   @container mae (max-width:520px){
     .clock b{font-size:26px}.wx span{display:none}.brand em{display:none}
+    #topx .ib{width:38px;height:38px}#topx>div{gap:6px!important}
     .hero{padding:20px}.orb{width:92px;height:92px}.orb-core{inset:21px}.orb-core b{font-size:18px}
     .stats{grid-template-columns:repeat(2,1fr)}
     .rooms{grid-template-columns:repeat(2,1fr);gap:10px}
@@ -1464,7 +1465,7 @@
       if (c.accent) this.style.setProperty('--accent', c.accent);
       const logo = c.logo ? `<img src="${esc(this._url(c.logo))}" alt="">` : `<span class="mono">${esc((c.installer || 'M').charAt(0))}</span>`;
       this._els.brand.innerHTML = `${logo}<span><b>${esc(c.installer)}</b> <em>· Smart Home</em></span>`;
-      this._els.topx.innerHTML = `<div style="display:flex;gap:8px"><button class="ib mic" id="topmic" data-action="voice" aria-label="Hablar" title="Hablarle a la casa" hidden>${ic('mic')}</button><button class="ib" id="topmus" data-action="music" aria-label="Música" title="Música" hidden>${ic('music')}</button><button class="ib" data-action="act" aria-label="Actividad" title="Actividad">${ic('history')}</button>${c.menu ? `<button class="ib" data-action="menu" aria-label="Menú">${ic('menu')}</button>` : ''}</div>`;
+      this._els.topx.innerHTML = `<div style="display:flex;gap:8px"><button class="ib mic" id="topmic" data-action="voice" aria-label="Hablar" title="Hablarle a la casa" hidden>${ic('mic')}</button><button class="ib" id="topmus" data-action="music" aria-label="Música" title="Música" hidden>${ic('music')}</button>${c.menu ? `<button class="ib" data-action="search" aria-label="Buscar un equipo" title="Buscar">${ic('search')}</button>` : ''}<button class="ib" data-action="act" aria-label="Actividad" title="Actividad">${ic('history')}</button>${c.menu ? `<button class="ib" data-action="menu" aria-label="Menú">${ic('menu')}</button>` : ''}</div>`;
     }
 
     /* Rutas de Home Assistant ("/api/…", "/local/…") cuando la tarjeta corre fuera de HA (app MatterAI). */
@@ -2312,7 +2313,7 @@
         ag.form = null;
         this._loadAgenda();
       } catch (e) {
-        f.err = e && e.code === 'unknown_command' ? 'Para recordatorios y alarmas hace falta la integración MatterAI Escenas.' : `No se pudo guardar: ${e && e.message ? e.message : e}`;
+        f.err = e && e.code === 'unknown_command' ? 'Para recordatorios y alarmas, tu casa necesita una actualización. Avisale a tu instalador.' : `No se pudo guardar: ${MatterAIHomeCard.humanErr(e)}`;
         this._agForceRender();
       }
     }
@@ -2701,7 +2702,7 @@
       let camCfg = this._config.camera_card;
       if (IOS_DEV && window.MaeCamGuard) { try { window.MaeCamGuard.arm(); } catch (_) { /* sin seguro */ } }
       try { el.setConfig(Object.assign({}, camCfg, { type: `custom:${TAG}` })); } catch (e) {
-        host.innerHTML = `<div class="camload">${ic('alert')}<span>Error en camera_card: ${esc(e.message || e)}</span></div>`;
+        host.innerHTML = `<div class="camload">${ic('alert')}<span>No se pudo mostrar la cámara. ${esc(MatterAIHomeCard.humanErr(e))}</span></div>`;
         return;
       }
       el.hass = this._hass;
@@ -2833,7 +2834,7 @@
       host.innerHTML = `${head}<div class="camcard"></div></div>`;
       const el = document.createElement(TAG);
       try { el.setConfig(this._roomCamConfig(r)); } catch (e) {
-        host.querySelector('.camcard').innerHTML = `<div class="camload">${ic('alert')}<span>Error en camera_card: ${esc(e.message || e)}</span></div>`;
+        host.querySelector('.camcard').innerHTML = `<div class="camload">${ic('alert')}<span>No se pudo mostrar la cámara. ${esc(MatterAIHomeCard.humanErr(e))}</span></div>`;
         return;
       }
       el.hass = this._hass;
@@ -2882,7 +2883,8 @@
       const a = Object.assign({}, st.attributes, { entity_picture: this._url(st.attributes.entity_picture) });
       const title = a.media_title || this._name(id, r);
       const sub = a.media_title ? [a.media_artist || a.app_name, this._name(id, r)].filter(Boolean).join(' · ') : (MEDIA[st.state] || st.state);
-      const b = (svc, i, cls = '') => `<button class="sb ${cls}" data-action="media" data-svc="${svc}" data-eid="${id}">${ic(i)}</button>`;
+      const MLBL = { media_play_pause: 'Pausar o seguir', media_play: 'Seguir', media_pause: 'Pausar', media_next_track: 'Siguiente', media_previous_track: 'Anterior', volume_up: 'Subir el volumen', volume_down: 'Bajar el volumen', volume_mute: 'Silenciar', turn_on: 'Prender', turn_off: 'Apagar' };
+      const b = (svc, i, cls = '') => `<button class="sb ${cls}" data-action="media" data-svc="${svc}" data-eid="${id}" aria-label="${MLBL[svc] || 'Música'}">${ic(i)}</button>`;
       return `<div class="row ${st.state === 'playing' ? 'on' : ''}" data-eid="${id}"><span class="pi art" ${a.entity_picture ? `style="background-image:url('${esc(a.entity_picture)}')"` : ''}>${a.entity_picture ? '' : ic(dom(id) === 'media_player' && /tv|tele/i.test(a.friendly_name || '') ? 'tv' : 'music')}</span>
         <div class="rt"><b>${esc(title)}</b><span>${esc(sub)}</span></div>
         <div class="bt">${off ? b('turn_on', 'power') : `${b('volume_down', 'minus')}${b('media_play_pause', st.state === 'playing' ? 'pause' : 'play', 'pp')}${b('volume_up', 'plus')}${b('turn_off', 'power')}`}</div></div>`;
@@ -3118,6 +3120,25 @@
       }
     }
     static get VO_PAUSE() { return 1300; } // ms de silencio después de una frase antes de mandar el pedido
+    /** Un error de la casa en palabras del cliente. Home Assistant contesta en inglés y con nombres técnicos
+     *  («Entity not found», «Unauthorized»); eso no se le muestra a nadie. El detalle queda en Ayuda → Estado. */
+    static humanErr(e) {
+      const code = String((e && e.code) || '');
+      const msg = String((e && e.message) || (typeof e === 'string' ? e : '') || '');
+      try { if (msg || code) console.warn(`Casa: ${code ? code + ' · ' : ''}${msg}`.slice(0, 220)); } catch (_) { /* nada */ }
+      const m = msg.toLowerCase();
+      if (code === 'cancelled' || m === 'cancelado') return 'Cancelado.';
+      if (code === 'unknown_command') return 'Tu casa necesita una actualización para hacer esto. Avisale a tu instalador.';
+      if (code === 'unauthorized' || code === 'not_allowed' || /unauthori[sz]ed|forbidden|\b40[13]\b|not allowed|permission/.test(m)) return 'Tu acceso no permite hacer esto.';
+      if (code === 'not_found' || /not found|unable to find|unknown entity|no existe/.test(m)) return 'Ese equipo ya no está en la casa.';
+      if (code === 'timeout' || /timed? ?out|tiempo de espera/.test(m)) return 'La casa tardó demasiado en responder. Probá de nuevo.';
+      if (/sin conexión|conexión perdida|connection lost|failed to fetch|network|socket|websocket|closed/.test(m)) return 'Se cortó la conexión con tu casa. Probá de nuevo en un momento.';
+      if (/unavailable|not available|no disponible|no responde|offline|did not respond|no response/.test(m)) return 'El equipo no responde: puede estar apagado o sin señal.';
+      // HA traduce algunos errores al idioma de la casa: si ya viene en castellano, se muestra tal cual
+      const spanish = /[áéíóúñ¿¡]/i.test(msg) || /\b(no se|el|la|los|las|del|que|para|está|puede|equipo)\b/i.test(msg);
+      if (msg && spanish && !/\b(the|unable|failed|cannot|invalid|error)\b/i.test(msg)) return msg.replace(/\s+/g, ' ').slice(0, 160);
+      return 'No se pudo completar. Probá de nuevo.';
+    }
     static voiceErr(e) {
       return e && e.code === 'unknown_command' ? 'La casa todavía no tiene la voz lista: hay que reiniciar Home Assistant.'
         : e && e.code === 'no_voice' ? 'El control por voz no está activado en esta casa.' : 'No me pude comunicar con la casa.';
@@ -3869,14 +3890,14 @@
       Promise.all([lib('playlist', { order_by: 'last_played_desc' }), lib('album', { order_by: 'last_played_desc', limit: 16 }),
         lib('artist', { order_by: 'last_played_desc', limit: 16 }).catch(() => []), lib('radio', { limit: 16 }).catch(() => [])])
         .then(([pl, al, ar, ra]) => Object.assign(L, { playlists: pl, albums: al, artists: ar, radio: ra }))
-        .catch((e) => { L.err = e && e.message ? e.message : String(e); })
+        .catch((e) => { L.err = MatterAIHomeCard.humanErr(e); })
         .finally(() => { L.loading = false; if (this._mus === u) this._muMainRender(); });
     }
     _muLoadLib(tab) {
       const u = this._mus; if (!u || !u.entry || (u.lib[tab] && !u.lib[tab].err)) return;
       const L = u.lib[tab] = { loading: true, items: [] };
       this._ma('get_library', { media_type: tab, limit: 120, order_by: tab === 'playlist' || tab === 'album' ? 'last_played_desc' : 'sort_name' })
-        .then((r) => { L.items = r.items || []; }, (e) => { L.err = e && e.message ? e.message : String(e); })
+        .then((r) => { L.items = r.items || []; }, (e) => { L.err = MatterAIHomeCard.humanErr(e); })
         .finally(() => { L.loading = false; if (this._mus === u && u.page === 'lib') this._muMainRender(); });
     }
     _muSearch(q) {
@@ -3888,7 +3909,7 @@
       this._musQT = setTimeout(() => {
         const asked = q;
         this._ma('search', { name: q, limit: 12 }).then((r) => { if (this._mus === u && u.q === asked) { u.res = r; this._muMainRender(); } },
-          (e) => { if (this._mus === u && u.q === asked) { u.res = { err: e && e.message ? e.message : String(e) }; this._muMainRender(); } });
+          (e) => { if (this._mus === u && u.q === asked) { u.res = { err: MatterAIHomeCard.humanErr(e) }; this._muMainRender(); } });
       }, 300);
     }
     /** Entrar a un álbum, playlist o artista (navegador de medios de HA sobre Music Assistant). */
@@ -4133,7 +4154,7 @@
         a.events = evs; a.error = null;
       } catch (e) {
         if (this._act !== a || a.req !== req) return;
-        a.error = e && e.message ? e.message : String(e); a.events = a.events || [];
+        a.error = MatterAIHomeCard.humanErr(e); a.events = a.events || [];
       }
       a.loading = false;
       a.sig = this._actSig(ids);
@@ -4551,8 +4572,8 @@
     _call(domain, service, data) {
       this._haptic('light');
       try {
-        return Promise.resolve(this._hass.callService(domain, service, data)).catch((e) => this._toast(`${ic('alert')} No se pudo completar: ${esc(e && e.message ? e.message : e)}`));
-      } catch (e) { this._toast(`${ic('alert')} ${esc(e.message || e)}`); return Promise.resolve(); }
+        return Promise.resolve(this._hass.callService(domain, service, data)).catch((e) => this._toast(`${ic('alert')} ${esc(MatterAIHomeCard.humanErr(e))}`));
+      } catch (e) { this._toast(`${ic('alert')} ${esc(MatterAIHomeCard.humanErr(e))}`); return Promise.resolve(); }
     }
     _haptic(type) { this.dispatchEvent(new CustomEvent('haptic', { detail: type, bubbles: true, composed: true })); }
     _moreInfo(entityId) { this._haptic('medium'); this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId }, bubbles: true, composed: true })); }
@@ -4561,7 +4582,8 @@
       t.innerHTML = html;
       t.classList.add('show');
       clearTimeout(this._tt);
-      this._tt = setTimeout(() => t.classList.remove('show'), 2400);
+      // un aviso largo se alcanza a leer: entre 2,4 y 7 s según el texto
+      this._tt = setTimeout(() => t.classList.remove('show'), Math.min(7000, Math.max(2400, (t.textContent || '').length * 60)));
     }
     _confirm(key, label) {
       const now = Date.now();
@@ -4674,11 +4696,11 @@
         case 'agrcp': if (this._ag && this._ag.form) { const rs = this._ag.form.recipients; const i = rs.indexOf(d.v); if (i >= 0) rs.splice(i, 1); else rs.push(d.v); this._agForceRender(); } break;
         case 'agtoggle': {
           const r = this._ag && (this._ag.rems || []).find((x) => x.id === d.id);
-          if (r) Promise.resolve(this._hass.callWS({ type: 'matterai_escenas/set_enabled', rule_id: r.id, enabled: !(r.enabled !== false && !(r.ui || {}).done) })).catch((e) => this._toast(`${ic('alert')} ${esc(e.message || e)}`));
+          if (r) Promise.resolve(this._hass.callWS({ type: 'matterai_escenas/set_enabled', rule_id: r.id, enabled: !(r.enabled !== false && !(r.ui || {}).done) })).catch((e) => this._toast(`${ic('alert')} ${esc(MatterAIHomeCard.humanErr(e))}`));
           break;
         }
         case 'agdel':
-          if (this._confirm(`del-${d.id}`, 'borrar')) Promise.resolve(this._hass.callWS({ type: 'matterai_escenas/delete', rule_id: d.id })).then(() => this._toast(`${ic('check')} Borrado`), (e) => this._toast(`${ic('alert')} ${esc(e.message || e)}`));
+          if (this._confirm(`del-${d.id}`, 'borrar')) Promise.resolve(this._hass.callWS({ type: 'matterai_escenas/delete', rule_id: d.id })).then(() => this._toast(`${ic('check')} Borrado`), (e) => this._toast(`${ic('alert')} ${esc(MatterAIHomeCard.humanErr(e))}`));
           break;
         case 'popt': this._panelOpt = d.v; if (this._panel === 'temp' || this._panel === 'hum') this._panel = d.v; this._cache.sheetdyn = null; this._renderSheet(); this._els.sheet.scrollTop = 0; break;
         case 'close': this._closeRoom(); break;
@@ -4784,6 +4806,7 @@
           break;
         }
         case 'menu': this.dispatchEvent(new CustomEvent('matterai-menu', { bubbles: true, composed: true })); break;
+        case 'search': this.dispatchEvent(new CustomEvent('matterai-search', { bubbles: true, composed: true })); break;
         default: break;
       }
     }
@@ -5300,6 +5323,8 @@
   if (!customElements.get('matterai-home-card-editor')) customElements.define('matterai-home-card-editor', MatterAIHomeCardEditor);
 
   if (!customElements.get('matterai-home-card')) customElements.define('matterai-home-card', MatterAIHomeCard);
+  // la app usa el mismo traductor de errores (app.js, portero.js, opciones.js)
+  if (typeof window !== 'undefined') window.MaeHumanErr = (e) => (customElements.get('matterai-home-card') || MatterAIHomeCard).humanErr(e);
   // Estilos del historial para usarlos fuera de la tarjeta (ventana de dispositivo de la app)
   window.MatterAIHome = Object.assign(window.MatterAIHome || {}, {
     historyCSS: '.ic{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}' + HIST_CSS,

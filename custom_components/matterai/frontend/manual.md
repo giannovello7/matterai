@@ -207,6 +207,11 @@ Las tarjetas «en automático» se arman solas con lo que tiene la casa. Si eleg
 - **Opciones**: pantalla (modo claro u oscuro, **estilo de la pantalla**: el de tu instalador o una de las plantillas Vidrio, Panel, Elegante o Plano grande, protector, tablet de pared), conexión (local o remota), huella, accesos rápidos (widgets, botones rápidos, NFC), agregar otro celular y desvincular.
 - **Tablet de pared**: queda siempre prendida, fijada en la app, con protector de pantalla, se despierta al acercarse y escucha «Mate». El portero aparece como una llamada.
 - **Android Auto**: botones del portón, luces y escenas en el auto.
+- **Reloj** (Wear OS; Apple Watch cuando se compile la app de iPhone): los mismos botones que el auto, con su estado. El portón y la cerradura piden un segundo toque. El celular le pasa los botones solo; la app del reloj se instala aparte.
+- **Abre al instante**: la app muestra la casa como quedó la última vez y se pone al día apenas conecta. Se puede tocar mientras conecta: la orden espera hasta 8 s. En el celular se guarda lo que se ve, nunca el acceso.
+- **Buscador** (la lupa de arriba, también en la vista por secciones): escribís «portón» o «living» y aparecen equipos, ambientes y escenas, sin importar tildes. Al lado, prender/apagar o activar.
+- **Mantener apretado** cualquier equipo (también los botones de la vista por secciones, el portón y la cerradura) abre su ventana con el historial.
+- **Varias casas**: menú → «Mis casas» → «Agregar otra casa» (con el código o el QR de esa casa). Después, menú → «Cambiar de casa». Cada casa guarda lo suyo en el celular (su inicio, su charla con Matte, su ubicación y favoritos). Los avisos con la app cerrada, la ubicación, los accesos rápidos, el auto y el reloj van con la casa abierta: la otra deja de mandar avisos a ese celular hasta que se vuelva a abrir. Para sacar una casa, se abre y se toca «Desvincular este celular» (se abre la siguiente).
 
 # Avisos con la app cerrada
 
@@ -219,9 +224,13 @@ Nada más: cada celular se registra solo. El panel sólo reenvía avisos a celul
 
 # El panel central
 
-- **Casas**: todas tus instalaciones, su versión y si están conectadas. Si una deja de responder 15 minutos, te avisa (por Telegram, si lo configuraste).
+- **Dónde**: en la gestión (matterai.com.ar/instalador → **Casas**). panel.matterai.com.ar te manda ahí; la página vieja queda sólo para emergencias (`/?emergencia`).
+- **Casas**: todas tus instalaciones, su versión y si están conectadas. Si una deja de responder 15 minutos, te avisa (por Telegram, si lo configuraste). Las casas con problemas van primero; los avisos se agrupan por tipo y por gravedad, y cada uno se puede dar por visto o silenciar un día.
+- **Ficha de la casa** (tocá el nombre): estado, avisos, historial de conexión de 30 días, copias, cliente y obra, y notas.
+- **Arreglar**: el aviso «sin bloqueo tras intentos fallidos» se arregla con un toque (la casa bloquea una IP después de 5 intentos, sin reiniciar). La verificación en 2 pasos de un administrador no se puede prender desde afuera: la tiene que activar esa persona en su perfil.
+- **Resumen diario**: cada mañana, un mensaje por Telegram con cómo están todas las casas (se prende en la campanita ⚙ → «Resumen diario de casas»).
 - **Copias y plantillas** de todas las casas. Una casa nunca ve los datos de otra.
-- **Entrar**: con la contraseña del panel y el código de 2 pasos de tu app de autenticación.
+- **Entrar**: con tu usuario de la gestión (código de 2 pasos una vez por equipo, o la huella).
 - **Publicar una versión nueva**: `matterai-panel-central\publicar.ps1`. `-NuevaClave` cambia la contraseña y cierra todas las sesiones.
 
 # Seguridad
@@ -239,7 +248,7 @@ Nada más: cada celular se registra solo. El panel sólo reenvía avisos a celul
 - **Una tablet aparece dos veces**: Equipos → «Quitar duplicado». Desde la 2.15 la casa reemplaza el vínculo viejo sola.
 - **No llegan los avisos**: revisá en Puesta en marcha «Conectada al panel central» y «Avisos con la app cerrada», y probá con Equipos → Probar.
 - **La app tarda en conectar en la casa**: falta la dirección local o el wifi en «Cambiar datos». El cliente también puede tocar, estando en su wifi, **Opciones → Conexión**: ahí ve si está en casa o afuera, las redes de la casa (las tuyas y las suyas) y puede sumar varias con «Agregar el wifi de ahora» (pide el permiso de ubicación, que el sistema exige para leer el nombre del wifi) o «Escribir el nombre» (sirve también estando afuera); las suyas quedan en ese celular y las saca con «Sacar». Al conectar, la app muestra unos segundos si está «en casa · red local» o «desde afuera · por internet».
-- **Arriba dice «Tu casa no responde»**: hace 15 s que la app no llega a Home Assistant: suele ser un corte de luz o de internet en la casa. Si dice «Tu celular no tiene internet», el problema es el celular. Al volver, se reconecta sola.
+- **El cartel de arriba** (si a los 15 s la app no llega a Home Assistant) dice la causa, y tocándolo explica qué hacer: «Tu celular no tiene internet» (también si el wifi no tiene salida), «Tu casa no tiene internet o se cortó la luz» (el celular anda y no se llega a la casa), «Home Assistant no responde» (la casa tiene internet pero Home Assistant está reiniciándose o apagado), «El equipo de Home Assistant no responde» (estando en el wifi de la casa) o «Tu casa contesta, pero la app no pudo entrar». Se revisa de nuevo cada 30 s y, al volver, se reconecta sola. Desde el navegador no se distingue tanto: dice si es el celular o la casa.
 - **Un equipo no aparece en la app**: no está en ningún ambiente (Puesta en marcha te dice cuántos faltan).
 - **Cambios que no quedan guardados (ambientes, pisos del plano) o tarjetas repetidas**: se actualizó MatterAI pero falta **reiniciar Home Assistant**. Desde la 2.37 el editor y el panel lo avisan arriba con el botón «Reiniciar ahora».
 - **Una cámara no se ve en vivo**: el visor necesita la Advanced Camera Card y Frigate funcionando (Mantenimiento lo vigila).

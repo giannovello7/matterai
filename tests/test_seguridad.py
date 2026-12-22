@@ -504,3 +504,25 @@ async def test_web_app_names_itself_and_gets_its_dashboard(hass, hass_ws_client,
     assert _targets_me([web["user_id"]], "", "iPhone (web)", web["user_id"])
     assert not _targets_me([web["user_id"]], "", "", ana["user_id"]), "NEGATIVO: a otro equipo no"
     assert not _targets_me(["abc"], "", "", ""), "NEGATIVO: sin datos no coincide con nada"
+
+
+async def test_arreglar_bloqueo_desde_el_panel(hass, hass_admin_user, hass_storage) -> None:
+    await _setup(hass)
+    from homeassistant.components.http.ban import KEY_LOGIN_THRESHOLD  # noqa: PLC0415
+
+    from custom_components.matterai.backup import async_run_command  # noqa: PLC0415
+    from custom_components.matterai.health import async_security_alerts  # noqa: PLC0415
+    from custom_components.matterai.seguridad import LIMITE_INTENTOS, async_reaplicar  # noqa: PLC0415
+
+    assert "security:ip_ban" in {a["key"] for a in await async_security_alerts(hass)}
+    r = await async_run_command(hass, None, {"command": "secure", "fix": "borrar_todo"})
+    assert r["ok"] is False, "un arreglo desconocido no hace nada"
+    r = await async_run_command(hass, None, {"command": "secure", "fix": "ip_ban"})
+    assert r["ok"] is True, r
+    assert hass.http.app[KEY_LOGIN_THRESHOLD] == LIMITE_INTENTOS
+    assert "security:ip_ban" not in {a["key"] for a in await async_security_alerts(hass)}, "el aviso se va solo"
+    assert hass_storage["matterai_seguridad"]["data"] == {"ip_ban": LIMITE_INTENTOS}, "queda guardado"
+    # al arrancar de nuevo se vuelve a poner
+    hass.http.app[KEY_LOGIN_THRESHOLD] = -1
+    await async_reaplicar(hass)
+    assert hass.http.app[KEY_LOGIN_THRESHOLD] == LIMITE_INTENTOS

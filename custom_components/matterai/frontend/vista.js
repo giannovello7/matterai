@@ -21,7 +21,7 @@
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
     moon: '<path d="M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     cloud: '<path d="M7 18h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 9.5 4.3 4.3 0 0 0 7 18z"/>', rain: '<path d="M7 15h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 6.5 4.3 4.3 0 0 0 7 15z"/><path d="M8 21l1-3M12 21l1-3M16 21l1-3"/>',
-    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>',
     cam: '<path d="M3 7h12a2 2 0 0 1 2 2v1l4-3v10l-4-3v1a2 2 0 0 1-2 2H3z"/>', mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
     list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
     grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -91,10 +91,10 @@
   const MODE_TXT = { cool: 'Frío', heat: 'Calor', heat_cool: 'Automático', auto: 'Automático', dry: 'Seco', fan_only: 'Ventilación', off: 'Apagado' };
   /* Botones de la barra de abajo: [ícono, texto]. «voice» es el micrófono (va redondo). */
   const DOCK = { top: ['home', 'Inicio'], camaras: ['cam', 'Cámaras'], musica: ['music', 'Música'], actividad: ['list', 'Actividad'], voice: ['mic', 'Micrófono'],
-    agenda: ['cal', 'Agenda'], casa: ['grid', 'Casa'], menu: ['menu', 'Menú'], luces: ['bulb', 'Luces'], clima: ['sun', 'Clima'], seguridad: ['shield', 'Seguridad'], automatizaciones: ['robot', 'Rutinas'] };
+    agenda: ['cal', 'Agenda'], casa: ['grid', 'Casa'], menu: ['menu', 'Menú'], buscar: ['search', 'Buscar'], luces: ['bulb', 'Luces'], clima: ['sun', 'Clima'], seguridad: ['shield', 'Seguridad'], automatizaciones: ['robot', 'Rutinas'] };
   const DOCK_DEF = { phone: ['top', 'camaras', 'voice', 'actividad', 'musica'], tablet: ['top', 'camaras', 'musica', 'actividad', 'voice', 'agenda', 'casa', 'menu'] };
   const SCREEN_NAMES = { agenda: 'Agenda', clima: 'Clima', musica: 'Música', actividad: 'Actividad', camaras: 'Cámaras', seguridad: 'Seguridad', avisos: 'Avisos',
-    menu: 'Menú', casa: 'Toda la casa', luces: 'Luces prendidas', automatizaciones: 'Automatizaciones', aberturas: 'Puertas y ventanas' };
+    menu: 'Menú', buscar: 'Buscar un equipo', casa: 'Toda la casa', luces: 'Luces prendidas', automatizaciones: 'Automatizaciones', aberturas: 'Puertas y ventanas' };
 
   /* ───────── prearmado: el diseño de los prototipos con los equipos de esta casa ───────── */
   function defaults(kind, m, legacy, hassStates, floorplan) {
@@ -654,6 +654,7 @@
         case 'avisos': return openSheet('avisos');
         case 'casa': return openSheet('casa');
         case 'menu': return ctx.openMenu && ctx.openMenu();
+        case 'buscar': return typeof document !== 'undefined' && document.dispatchEvent(new CustomEvent('matterai-search'));
         case 'automatizaciones': return ctx.openAutomations && ctx.openAutomations();
         default: return undefined;
       }
@@ -952,7 +953,7 @@
           const id = c.entity && st(c.entity) ? c.entity : Object.keys((hass() || {}).states || {}).find((x) => /^(input_boolean|switch)\./.test(x) && /ausen|simul|vacacion/i.test(x + fname(x)));
           if (!id) return editing() ? `${t}<p class="v-empty">Elegí el interruptor o la escena del modo ausente.</p>` : '';
           const s = entState(id), dd = id.split('.')[0];
-          return `<div class="v-card ${s.on ? 'away' : ''}"><div class="v-row"><span class="v-tx"><b>${esc(b.title || 'Modo ausente')}</b><span>${s.on ? 'Activo · simulando presencia' : esc(fname(id))}</span></span>${dd === 'scene' || dd === 'script' ? `<button class="v-btn1" data-ent="${esc(id)}">Activar</button>` : `<button class="v-pw ${s.on ? 'on' : ''}" data-ent="${esc(id)}"></button>`}</div></div>`;
+          return `<div class="v-card ${s.on ? 'away' : ''}"><div class="v-row"><span class="v-tx"><b>${esc(b.title || 'Modo ausente')}</b><span>${s.on ? 'Activo · simulando presencia' : esc(fname(id))}</span></span>${dd === 'scene' || dd === 'script' ? `<button class="v-btn1" data-ent="${esc(id)}">Activar</button>` : `<button class="v-pw ${s.on ? 'on' : ''}" data-ent="${esc(id)}" role="switch" aria-checked="${s.on ? 'true' : 'false'}" aria-label="${esc(b.title || 'Modo ausente')}"></button>`}</div></div>`;
         }
         case 'routines': {
           const S = (hass() || {}).states || {};
@@ -983,13 +984,13 @@
               <span class="v-mctl"><button class="v-mb" data-mpv="${esc(p.entity_id)}" aria-label="Anterior">${ic('next')}</button><button class="v-mb pl" data-mp="${esc(p.entity_id)}" aria-label="${p.state === 'playing' ? 'Pausar' : 'Reproducir'}">${ic(p.state === 'playing' ? 'pause' : 'play')}</button><button class="v-mb" data-mn="${esc(p.entity_id)}" aria-label="Siguiente">${ic('next')}</button></span></div>`;
           }
           return `<div class="v-card v-mcard" data-k="player">${t}<div class="v-music"><span class="v-art" ${art}></span><span class="v-tx"><b>${esc(p.attributes.media_title || 'Música')}</b><span>${esc(p.attributes.media_artist || fname(p.entity_id))}</span></span>
-            <button class="v-mb pl" data-mp="${esc(p.entity_id)}">${ic(p.state === 'playing' ? 'pause' : 'play')}</button><button class="v-mb" data-mn="${esc(p.entity_id)}">${ic('next')}</button></div></div>`;
+            <button class="v-mb pl" data-mp="${esc(p.entity_id)}" aria-label="${p.state === 'playing' ? 'Pausar' : 'Seguir'}">${ic(p.state === 'playing' ? 'pause' : 'play')}</button><button class="v-mb" data-mn="${esc(p.entity_id)}" aria-label="Siguiente">${ic('next')}</button></div></div>`;
         }
         case 'lock': {
           const id = c.entity && st(c.entity) ? c.entity : m.access.find((x) => x.startsWith('lock.'));
           if (!id) return editing() ? `${t}<p class="v-empty">Elegí la cerradura.</p>` : '';
           const g = gateState(id), s = st(id), bat = Object.keys((hass() || {}).states || {}).find((x) => x.startsWith('sensor.') && x.includes(id.split('.')[1]) && /bat/i.test(x));
-          return `<div class="v-card">${t}<div class="v-row"><button class="v-lk ${g.open ? 'open' : ''}" data-gate="${esc(id)}">${ic(g.open ? 'unlock' : 'lock')}</button><span class="v-tx"><b>${g.word}</b><span>${esc(fname(id))}${bat ? ` · batería ${esc(st(bat).state)}%` : ''} · desde ${esc(new Date(s.last_changed).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }))}</span></span></div></div>`;
+          return `<div class="v-card">${t}<div class="v-row"><button class="v-lk ${g.open ? 'open' : ''}" data-gate="${esc(id)}" aria-label="${g.open ? 'Trabar' : 'Destrabar'} ${esc(fname(id))}">${ic(g.open ? 'unlock' : 'lock')}</button><span class="v-tx"><b>${g.word}</b><span>${esc(fname(id))}${bat ? ` · batería ${esc(st(bat).state)}%` : ''} · desde ${esc(new Date(s.last_changed).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false }))}</span></span></div></div>`;
         }
         case 'clock': {
           const d = new Date(), w = m.weather;
@@ -1541,9 +1542,13 @@
       refreshXtra();
       if (X.avAbrir) { const id = X.avAbrir; X.avAbrir = null; openSheet('avisos', id === true ? null : id); }
       if (!ctx.embed && X.el.querySelector && X.el.insertAdjacentHTML) {
-        const fm = X.el.querySelector('.v-fmenu'), need = !editing() && !!ctx.openMenu && !X.el.querySelector('[data-scr="menu"]:not(.v-fmenu)');
+        const fm = X.el.querySelector('.v-fmenu:not(.v-fsearch)'), need = !editing() && !!ctx.openMenu && !X.el.querySelector('[data-scr="menu"]:not(.v-fmenu)');
         if (need && !fm) X.el.insertAdjacentHTML('beforeend', `<button class="v-fmenu" data-scr="menu" aria-label="Menú">${ic('menu')}</button>`);
         else if (!need && fm && fm.parentNode) fm.parentNode.removeChild(fm);
+        // buscar un equipo (como la lupa de Home Assistant): si el dashboard no tiene ya un botón «Buscar»
+        const fs = X.el.querySelector('.v-fsearch'), needS = !editing() && !!ctx.openMenu && !X.el.querySelector('[data-scr="buscar"]:not(.v-fsearch)');
+        if (needS && !fs) X.el.insertAdjacentHTML('beforeend', `<button class="v-fmenu v-fsearch" data-scr="buscar" aria-label="Buscar un equipo">${ic('search')}</button>`);
+        else if (!needS && fs && fs.parentNode) fs.parentNode.removeChild(fs);
       }
     }
     /* ── tarjetas de adentro de los ambientes: la ventana del ambiente (de la tarjeta) le pide al motor que las dibuje ── */
@@ -1924,14 +1929,16 @@
       if (editing()) return;
       X.held = false; // un toque nuevo: lo de antes (deslizar la cámara, mantener) ya no se come este toque
       const cv = e.target.closest('.v-cam'); swipe = cv && !e.target.closest('[data-live]') ? { x: e.clientX, y: e.clientY, el: cv } : null; // el visor en vivo maneja sus gestos (zoom, mover, deslizar)
-      const r = e.target.closest('[data-room],[data-zone],[data-it]'); if (!r) return;
-      if (e.target.closest('button') && !e.target.closest('[data-it]')) return; // el interruptor de un ambiente no abre el menú de fijar
+      // mantener apretado: ambiente → fijar; equipo (botón de prender, portón, cerradura) → su ventana, como en Home Assistant
+      const r = e.target.closest('[data-room],[data-zone],[data-it],[data-ent],[data-gate]'); if (!r) return;
+      if (e.target.closest('button') && !e.target.closest('[data-it],[data-ent],[data-gate]')) return; // el interruptor de un ambiente no abre el menú de fijar
       X.held = false; clearTimeout(holdT);
       holdT = setTimeout(() => {
         X.held = true; vib();
         const m = M();
         if (r.dataset.room) { r.classList.add('press'); setTimeout(() => r.classList.remove('press'), 500); openPinMenu(r.dataset.room); }
         else if (r.dataset.zone) { const zz = X.zonePolys[+r.dataset.zone], rr = zz && roomByName(m, zz.room || zz.name); if (rr) card().openRoom(rr.id); }
+        else if (r.dataset.ent || r.dataset.gate) ctx.openEntity(r.dataset.ent || r.dataset.gate);
         else if (r.dataset.it) { const b = blockOf(r), it = b && (b.cfg.items || [])[+r.dataset.it]; if (it && it.hold) run(it.hold, it); else if (it && it.entity) ctx.openEntity(it.entity); }
       }, 520);
     }
@@ -1943,7 +1950,7 @@
     el.addEventListener('click', onClick);
     el.addEventListener('pointerdown', onDown);
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, onUp));
-    el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-room],[data-zone],[data-it]')) e.preventDefault(); });
+    el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-room],[data-zone],[data-it],[data-ent],[data-gate]')) e.preventDefault(); });
     el.addEventListener('click', (e) => {
       const f = e.target && e.target.closest && e.target.closest('[data-floor]'); if (!f) return;
       e.stopPropagation(); e.preventDefault();
@@ -2307,7 +2314,7 @@
     }, 2000);
     const onResize = () => { if (kind() === 'tablet') { X.shell = null; render(); } };
     if (typeof addEventListener === 'function') addEventListener('resize', onResize);
-    X.clockT = setInterval(() => { if (!X.el.hidden) render(); }, 20000);
+    X.clockT = setInterval(() => { if (!X.el.hidden && !(typeof document !== 'undefined' && document.hidden)) render(); }, 20000); // con la app en segundo plano no se redibuja (batería)
 
     return {
       setView(v) { X.view = v || null; X.viewSet = true; X.cache = {}; X.shell = null; render(); },

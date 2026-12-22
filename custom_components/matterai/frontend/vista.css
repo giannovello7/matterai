@@ -1327,3 +1327,5 @@ html.mae-ed.mae-light,html.mae-ed.mae-light body{background:#f2f3f5!important}
 .v-fmenu .ic,.v-fmenu svg{width:22px;height:22px}
 /* las ventanas se bajan con el dedo desde arriba (motion.js de la app) */
 .v-sin .v-grab,.v-sin .v-sh{touch-action:none}
+/* lupa para buscar un equipo, al lado del menú */
+.v-fsearch{right:64px}

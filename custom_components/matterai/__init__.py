@@ -126,6 +126,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     selection.start()
     entry.async_on_unload(selection.stop)
     rt.update(entry=entry, house=house, dashboard=dashboard, app_devices=app_devices, audit=audit, privacy=privacy, views=views, selection=selection)
+    # el bloqueo tras intentos fallidos, si se pidió desde el panel central (no tumba el arranque)
+    try:
+        from .seguridad import async_reaplicar  # noqa: PLC0415
+
+        await async_reaplicar(hass)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("Bloqueo de intentos: %s", err)
     # los avisos de las automatizaciones quedan en la campanita (con la foto del momento)
     from .avisos import Avisos  # noqa: PLC0415
 

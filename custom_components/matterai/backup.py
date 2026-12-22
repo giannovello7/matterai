@@ -254,6 +254,10 @@ async def async_run_command(hass: HomeAssistant, central: Central, cmd: dict[str
             return {"command": name, "ok": True, "message": f"Restaurada: {res['automations'] or 0} automatizaciones{' y el dashboard' if res['dashboard'] else ''}"}
         if name == "update":
             return await _async_update(hass, central)
+        if name == "secure":
+            from .seguridad import async_arreglar  # noqa: PLC0415
+
+            return await async_arreglar(hass, str(cmd.get("fix") or ""))
         if name == "maintenance":
             wd = hass.data.get(DOMAIN, {}).get("watchdog")
             if wd is None:
