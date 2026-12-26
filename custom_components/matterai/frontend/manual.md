@@ -209,7 +209,7 @@ Las tarjetas «en automático» se arman solas con lo que tiene la casa. Si eleg
 - **Android Auto**: botones del portón, luces y escenas en el auto.
 - **Reloj** (Wear OS; Apple Watch cuando se compile la app de iPhone): los mismos botones que el auto, con su estado. El portón y la cerradura piden un segundo toque. El celular le pasa los botones solo; la app del reloj se instala aparte.
 - **Abre al instante**: la app muestra la casa como quedó la última vez y se pone al día apenas conecta. Se puede tocar mientras conecta: la orden espera hasta 8 s. En el celular se guarda lo que se ve, nunca el acceso.
-- **Buscador** (la lupa de arriba, también en la vista por secciones): escribís «portón» o «living» y aparecen equipos, ambientes y escenas, sin importar tildes. Al lado, prender/apagar o activar.
+- **Buscador** (el botón «Buscar» de la barra de abajo; se saca o se pone en Opciones → Pantalla → «Lupa para buscar equipos»): escribís «portón» o «living» y aparecen equipos, ambientes y escenas, sin importar tildes. Al lado, prender/apagar o activar.
 - **Mantener apretado** cualquier equipo (también los botones de la vista por secciones, el portón y la cerradura) abre su ventana con el historial.
 - **Varias casas**: menú → «Mis casas» → «Agregar otra casa» (con el código o el QR de esa casa). Después, menú → «Cambiar de casa». Cada casa guarda lo suyo en el celular (su inicio, su charla con Matte, su ubicación y favoritos). Los avisos llegan de todas las casas, cada uno con su foto y sus botones, y tocarlo abre su casa (en Android con la app 1.19.1 o más nueva). La ubicación, los accesos rápidos, el auto y el reloj van con la casa abierta. Para sacar una casa, se abre y se toca «Desvincular este celular» (se abre la siguiente).
 

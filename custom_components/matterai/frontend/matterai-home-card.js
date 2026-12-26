@@ -1465,7 +1465,7 @@
       if (c.accent) this.style.setProperty('--accent', c.accent);
       const logo = c.logo ? `<img src="${esc(this._url(c.logo))}" alt="">` : `<span class="mono">${esc((c.installer || 'M').charAt(0))}</span>`;
       this._els.brand.innerHTML = `${logo}<span><b>${esc(c.installer)}</b> <em>· Smart Home</em></span>`;
-      this._els.topx.innerHTML = `<div style="display:flex;gap:8px"><button class="ib mic" id="topmic" data-action="voice" aria-label="Hablar" title="Hablarle a la casa" hidden>${ic('mic')}</button><button class="ib" id="topmus" data-action="music" aria-label="Música" title="Música" hidden>${ic('music')}</button>${c.menu ? `<button class="ib" data-action="search" aria-label="Buscar un equipo" title="Buscar">${ic('search')}</button>` : ''}<button class="ib" data-action="act" aria-label="Actividad" title="Actividad">${ic('history')}</button>${c.menu ? `<button class="ib" data-action="menu" aria-label="Menú">${ic('menu')}</button>` : ''}</div>`;
+      this._els.topx.innerHTML = `<div style="display:flex;gap:8px"><button class="ib mic" id="topmic" data-action="voice" aria-label="Hablar" title="Hablarle a la casa" hidden>${ic('mic')}</button><button class="ib" id="topmus" data-action="music" aria-label="Música" title="Música" hidden>${ic('music')}</button>${c.menu && this._lupaOn() ? `<button class="ib" data-action="search" aria-label="Buscar un equipo" title="Buscar">${ic('search')}</button>` : ''}<button class="ib" data-action="act" aria-label="Actividad" title="Actividad">${ic('history')}</button>${c.menu ? `<button class="ib" data-action="menu" aria-label="Menú">${ic('menu')}</button>` : ''}</div>`;
     }
 
     /* Rutas de Home Assistant ("/api/…", "/local/…") cuando la tarjeta corre fuera de HA (app MatterAI). */
@@ -3284,6 +3284,8 @@
     _isNative() { return !!(typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); }
     _hfMate() { return this._isNative() && !!window.MaeMate; }
     _hfSupported() { return this._voiceAvailable() && !!this._speechRec() && (!this._isNative() || this._hfMate()); }
+    /** La lupa «Buscar un equipo»: se saca desde Opciones → Pantalla (es de este equipo). */
+    _lupaOn() { try { return (JSON.parse(localStorage.getItem('matterai.app.prefs') || '{}') || {}).lupa !== false; } catch (_) { return true; } }
     _hfEnabled() { try { return localStorage.getItem('matterai.handsfree') === '1'; } catch (_) { return false; } }
     _hfSet(on) {
       const save = (v) => { try { localStorage.setItem('matterai.handsfree', v ? '1' : '0'); } catch (_) { /* sin almacenamiento */ } };

@@ -1300,9 +1300,15 @@
         ${on('bell') ? `<button class="v-sq" data-scr="avisos" aria-label="Avisos">${ic('bell')}${ns ? `<span class="v-badge">${ns > 9 ? '9+' : ns}</span>` : ''}</button>` : ''}
         ${on('menu') ? `<button class="v-sq" data-scr="menu" aria-label="Menú">${ic('menu')}</button>` : ''}`;
     }
+    /** La lupa en la barra de abajo: es de este equipo (Opciones → Pantalla), prendida si nunca se tocó. */
+    function lupaOn() {
+      try { return (JSON.parse(localStorage.getItem('matterai.app.prefs') || '{}') || {}).lupa !== false; } catch (_) { return true; }
+    }
     /** La barra de abajo: la del diseño (o la de siempre), sólo con lo que la casa tiene. */
     function dockHTML(m, p) {
-      const L = (X.layout && X.layout.dock && X.layout.dock.length ? X.layout.dock : DOCK_DEF[kind()]);
+      let L = (X.layout && X.layout.dock && X.layout.dock.length ? X.layout.dock : DOCK_DEF[kind()]);
+      // «Buscar un equipo» (la lupa): en la app va en la barra de abajo, salvo que se saque en Opciones → Pantalla
+      if (!editing() && ctx.openMenu) L = lupaOn() ? (L.includes('buscar') ? L : [...L, 'buscar']) : L.filter((k) => k !== 'buscar');
       const has = { camaras: m.f.cameras, musica: m.f.music, agenda: m.f.agenda, voice: voiceOn(), clima: !!m.weather };
       // en el editor cada botón se arrastra para ordenarlos (data-dkk)
       return L.filter((k, i, a) => DOCK[k] && has[k] !== false && a.indexOf(k) === i).map((k, j) => {
@@ -1545,10 +1551,9 @@
         const fm = X.el.querySelector('.v-fmenu:not(.v-fsearch)'), need = !editing() && !!ctx.openMenu && !X.el.querySelector('[data-scr="menu"]:not(.v-fmenu)');
         if (need && !fm) X.el.insertAdjacentHTML('beforeend', `<button class="v-fmenu" data-scr="menu" aria-label="Menú">${ic('menu')}</button>`);
         else if (!need && fm && fm.parentNode) fm.parentNode.removeChild(fm);
-        // buscar un equipo (como la lupa de Home Assistant): si el dashboard no tiene ya un botón «Buscar»
-        const fs = X.el.querySelector('.v-fsearch'), needS = !editing() && !!ctx.openMenu && !X.el.querySelector('[data-scr="buscar"]:not(.v-fsearch)');
-        if (needS && !fs) X.el.insertAdjacentHTML('beforeend', `<button class="v-fmenu v-fsearch" data-scr="buscar" aria-label="Buscar un equipo">${ic('search')}</button>`);
-        else if (!needS && fs && fs.parentNode) fs.parentNode.removeChild(fs);
+        // la lupa ya no flota arriba (tapaba la campanita): va como «Buscar» en la barra de abajo (dockHTML)
+        const fs = X.el.querySelector('.v-fsearch');
+        if (fs && fs.parentNode) fs.parentNode.removeChild(fs);
       }
     }
     /* ── tarjetas de adentro de los ambientes: la ventana del ambiente (de la tarjeta) le pide al motor que las dibuje ── */
