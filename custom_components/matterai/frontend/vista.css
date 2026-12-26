@@ -1329,3 +1329,25 @@ html.mae-ed.mae-light,html.mae-ed.mae-light body{background:#f2f3f5!important}
 .v-sin .v-grab,.v-sin .v-sh{touch-action:none}
 /* lupa para buscar un equipo, al lado del menú */
 .v-fsearch{right:64px}
+
+/* ── Plano 3D: una sola capa de luz; brillo, color y día/noche con fundido (paintPlans en vista.js) ── */
+.v-plan .v-zl,.v-plan .v-zt{transition:fill-opacity .55s ease,fill .55s ease}
+.v-plan .v-pday{transition:opacity 2.5s linear}
+.v-plan .v-ptint{mix-blend-mode:color;pointer-events:none}
+.v-plan .v-pon,.v-plan .v-pday{pointer-events:none}
+.v-pin .v-pis{display:contents}
+.v-pin .v-ptemp{font-style:normal;font-size:11px;font-weight:700;opacity:.9;margin-left:1px}
+.v-pin svg.i.pr{background:#7fd1a8;color:#0b1a12}
+.v-floors button i{display:none}.v-floors button.lit i{display:block}
+@media (prefers-reduced-motion: reduce){.v-plan .v-zl,.v-plan .v-zt,.v-plan .v-pday{transition:none}}
+
+/* ── Animaciones de estado: cortina moviéndose, portón en marcha, ventilador girando, cambios suaves ── */
+@keyframes v-spin{to{transform:rotate(360deg)}}
+@keyframes v-stripe{to{background-position:24px 0}}
+@keyframes v-pulse{50%{opacity:.45}}
+.v-pos i{transition:width .9s ease}
+.v-cov.mv .v-pos i{background:repeating-linear-gradient(90deg,var(--cool) 0 8px,rgba(255,255,255,.55) 8px 12px);background-size:24px 100%;animation:v-stripe .7s linear infinite}
+.v-gate.mv svg,.v-lk.mv svg{animation:v-pulse 1s ease-in-out infinite}
+svg.i.sp{animation:v-spin 1.4s linear infinite;transform-origin:50% 50%}
+.v-pw,.v-lt .v-bic,.v-pin{transition:background-color .35s ease,color .35s ease,box-shadow .35s ease}
+@media (prefers-reduced-motion: reduce){.v-cov.mv .v-pos i,.v-gate.mv svg,.v-lk.mv svg,svg.i.sp{animation:none}.v-pos i{transition:none}}

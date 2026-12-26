@@ -530,7 +530,7 @@
   const GRADS = Object.fromEntries(GRAD_LIST.map((g) => [g[0], g[2]]));
 
   function create(el, ctx) {
-    const X = { el, ctx, view: null, layout: null, sheet: null, menuFor: null, hidePlayer: false, cache: {}, signed: {}, held: false, camT: null, hist: {}, simOver: null, shown: {}, curB: null, live: {}, colSig: {}, partCache: {},
+    const X = { el, ctx, view: null, layout: null, sheet: null, menuFor: null, hidePlayer: false, cache: {}, signed: {}, planZ: {}, uid: Math.random().toString(36).slice(2, 7), held: false, camT: null, hist: {}, simOver: null, shown: {}, curB: null, live: {}, colSig: {}, partCache: {},
       dismissed: new Set(load('matterai.vista.dismissed', [])) };
     const card = () => ctx.card;
     const hass = () => ctx.hass && ctx.hass();
@@ -542,6 +542,9 @@
       // play/pausa al instante: se ve ya lo que se tocó, hasta que la casa lo confirma (o pasan 4 s)
       const o = id && X.opt && X.opt[id];
       if (o && real) { if (Date.now() < o.until && real.state !== o.state && real.last_updated === o.from) return Object.assign({}, real, { state: o.state }); delete X.opt[id]; }
+      // prender/apagar al instante: mientras la casa no confirma (hasta 4 s) se ve ya como quedó; si no confirma, vuelve solo
+      const p = real && X.pend && X.pend[id];
+      if (p && (p.to === 'on' || p.to === 'off') && real.state !== p.to && Date.now() < p.until && real.last_updated === p.from) return Object.assign({}, real, { state: p.to });
       return real;
     };
     const now = () => { if (ctx.sim && ctx.sim.night) { const d = new Date(); d.setHours(23, 30, 0, 0); return d; } return new Date(); };
@@ -683,6 +686,8 @@
       if (list.some((id) => { const p = pend(id); return p && Date.now() - p.at < TAP_GUARD_MS; })) return false; // doble toque
       X.pend = X.pend || {};
       list.forEach((id) => { X.pend[id] = { to: to || (S[id].state === 'on' ? 'off' : 'on'), at: Date.now(), until: Date.now() + PEND_MS, from: S[id].last_updated }; });
+      setTimeout(render, 0); // se ve al instante
+      setTimeout(render, PEND_MS + 60); // si la casa no confirmó, vuelve a como estaba
       return true;
     }
     function entState(id) {
@@ -762,7 +767,7 @@
         return `<div class="v-rti"${withEl ? EL(i) : ''}><span class="v-tx"><b>${esc(x.name || fname(x.entity))}</b><span>${esc(s ? last(s) : 'No existe en la casa')}</span></span>${run ? `<button class="v-btn1" data-run="${esc(x.entity)}">Ejecutar</button>` : `<button class="v-pw ${s && s.state === 'on' ? 'on' : ''}" data-auto="${esc(x.entity)}" aria-label="Activar o desactivar"></button>`}</div>`; }).join('');
     }
     function roomRow(r, mark, i) {
-      const n = r.lightsOn.length, hasL = r.lightsCtl.length > 0, bits = [n ? `${n} prendida${n > 1 ? 's' : ''}` : (r.count ? 'Apagado' : '')];
+      const n = (r.lightsCtl || []).filter((id) => (st(id) || {}).state === 'on').length, hasL = r.lightsCtl.length > 0, bits = [n ? `${n} prendida${n > 1 ? 's' : ''}` : (r.count ? 'Apagado' : '')];
       if (r.temp != null) bits.push(`${dec(r.temp)}°`);
       return `<div class="v-room${mark ? ' mark' : ''}" data-room="${esc(r.id)}"${i != null ? EL(i) : ''}><span class="v-ric ${n ? 'on' : ''}">${ic(roomIc(r))}</span><span class="v-tx"><b>${esc(r.name)}</b><span>${esc(bits.filter(Boolean).join(' · ') || 'Ver')}</span></span>${hasL ? `<button class="v-pw ${n ? 'on' : ''}" data-tog="${esc(r.id)}" aria-label="Luces de ${esc(r.name)}"></button>` : `<span class="v-chev">${ic('chev')}</span>`}</div>`;
     }
@@ -900,7 +905,10 @@
           return `${t}<div class="${grid ? `v-tiles${c.style === 'photo' ? ' photo' : ''}` : 'v-rooms'}">${pairs.map(([r, i]) => (grid ? roomTile(r, i) : roomRow(r, false, i))).join('')}</div>${elAdd('Agregar un ambiente')}`;
         }
         case 'scenes': {
-          const list = listOf(c, [...maeRole('scene'), ...(m.scenes || [])], 12).filter((x) => st(x.entity) || editing());
+          let list = listOf(c, [...maeRole('scene'), ...(m.scenes || [])], 12).filter((x) => st(x.entity) || editing());
+          // según la hora, las que van al momento pasan adelante (de noche «Dormir», a la mañana «Buen día», a la tarde
+          // «Llegué» o «Cine»); las demás quedan en el orden de siempre. En el editor no se mueven. Se apaga con cfg.time_order = false
+          if (!editing() && c.time_order !== false) list = byTimeOfDay(list, (x) => x.name || fname(x.entity));
           X.shown[b.id] = list;
           if (!list.length) return editing() ? `${t}<p class="v-empty">La casa no tiene escenas todavía.</p>${elAdd('Agregar una escena')}` : '';
           const icn = (n) => (/noche|dormir|night/i.test(n) ? 'moon' : /cine|pel[ií]cula|tv/i.test(n) ? 'film' : /sal|me voy|ausen/i.test(n) ? 'car' : /bienven|lleg/i.test(n) ? 'home' : /apag/i.test(n) ? 'power' : 'spark');
@@ -1104,7 +1112,7 @@
           if (!ids.length) return editing() ? `${t}<p class="v-empty">Esta tarjeta no tiene cortinas todavía.</p>${elAdd('Agregar una cortina')}` : '';
           return `<div class="v-card">${t}<div class="v-list2">${ids.map((id, i) => {
             const s = st(id), p = s.attributes.current_position, mv = ['opening', 'closing'].includes(s.state);
-            return `<div class="v-cov"${EL(i)}><span class="v-tx" data-more="${esc(id)}"><b>${esc(nameIn(c, id) || fname(id))}</b><span>${esc(mv ? (s.state === 'opening' ? 'Subiendo…' : 'Bajando…') : s.state === 'open' ? (p != null && p < 100 ? `Abierta ${p}%` : 'Abierta') : s.state === 'closed' ? 'Cerrada' : s.state)}</span>
+            return `<div class="v-cov${mv ? ' mv' : ''}"${EL(i)}><span class="v-tx" data-more="${esc(id)}"><b>${esc(nameIn(c, id) || fname(id))}</b><span>${esc(mv ? (s.state === 'opening' ? 'Subiendo…' : 'Bajando…') : s.state === 'open' ? (p != null && p < 100 ? `Abierta ${p}%` : 'Abierta') : s.state === 'closed' ? 'Cerrada' : s.state)}</span>
               ${p != null ? `<i class="v-pos"><i style="width:${Math.max(0, Math.min(100, p))}%"></i></i>` : ''}</span>
               <button class="v-cb" data-cov="open_cover" data-id="${esc(id)}" aria-label="Subir">${ic('up')}</button><button class="v-cb" data-cov="stop_cover" data-id="${esc(id)}" aria-label="Parar">${ic('pause')}</button><button class="v-cb" data-cov="close_cover" data-id="${esc(id)}" aria-label="Bajar">${ic('down')}</button></div>`;
           }).join('')}</div>${elAdd('Agregar una cortina')}</div>`;
@@ -1177,10 +1185,12 @@
       const S = (hass() || {}).states || {};
       if ((r.climOn || []).length) h += ico('snow', 'ac', 'Aire prendido');
       if ((r.mediaOn || []).length) h += ico('music', 'mu', 'Música sonando');
-      if ((r.fansOn || []).length) h += ico('fan', 'ac', 'Ventilador prendido');
+      if ((r.fansOn || []).length) h += ico('fan', 'ac sp', 'Ventilador prendido');
       if ((r.covers || []).some((id) => { const s = st(id); return s && s.state === 'open' && !['gate', 'garage', 'door'].includes(s.attributes.device_class); })) h += ico('curt', 'ac', 'Cortina abierta');
       if ((r.locks || []).some((id) => (st(id) || {}).state === 'unlocked')) h += ico('unlock', 'al', 'Cerradura abierta');
       if ((r.openNow || []).length) h += ico('door', 'al', 'Abertura abierta');
+      if (r.motionOn) h += ico('user', 'pr', 'Hay alguien');
+      if (r.temp != null) h += `<em class="v-ptemp">${Math.round(r.temp)}°</em>`;
       void S;
       return h;
     }
@@ -1194,26 +1204,96 @@
       return Math.max(0, Math.min(n - 1, +i || 0));
     }
     function curFloor(plan) { return floorsOf(plan)[floorIdx(plan)] || plan; }
+    /** Las escenas del momento adelante (hasta 2), sin cambiar el orden de las demás. */
+    function byTimeOfDay(list, nameOf) {
+      const h = now().getHours();
+      const re = h >= 21 || h < 5 ? /noche|dormir|acost|night|sleep/i
+        : h < 11 ? /buen d[ií]a|despert|ma[ñn]ana|desayun|me voy|sal(go|ir|ida)|morning/i
+          : h >= 17 ? /lleg|bienven|cena|cine|pel[ií]cula|relax|tarde/i : null;
+      if (!re) return list;
+      const top = list.filter((x) => re.test(nameOf(x))).slice(0, 2);
+      return top.length ? [...top, ...list.filter((x) => !top.includes(x))] : list;
+    }
+    /** Equipos lentos o «Liviano» en Opciones: el plano sin bordes difuminados ni fundidos (pesan en la GPU). */
+    function planLite() {
+      try { if ((JSON.parse(localStorage.getItem('matterai.app.prefs') || '{}') || {}).perf === 'lite') return true; } catch (_) { /* sin almacenamiento */ }
+      return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    /** Cuánto de día se ve el render: con el sol de la casa, de a poco entre 6° sobre el horizonte y 4° debajo (atardecer
+     *  y amanecer); sin sol, de 7 a 20 h. 1 = el render de día entero, 0 = el de noche. */
+    function dayMix() {
+      const s = st('sun.sun'), el = s && Number(s.attributes.elevation);
+      if (s && Number.isFinite(el)) return Math.max(0, Math.min(1, (el + 4) / 10));
+      return isNight() ? 0 : 1;
+    }
+    /** Lo que cambia del plano (luces, brillo, color, día/noche, íconos de los pines) sin rehacer su HTML:
+     *  la imagen no se vuelve a cargar y el cambio se ve con un fundido. */
+    /** Cómo se ve un ambiente del plano ahora: luces prendidas, opacidad de su luz, color (o nada) e íconos del cartel. */
+    function zoneLook(z, m) {
+      const lit = (z.lights || []).map(st).filter((s) => s && s.state === 'on');
+      // brillo: el más alto de las luces prendidas del ambiente (las que no regulan cuentan como 100 %)
+      const bri = lit.length ? Math.max(...lit.map((s) => (s.attributes.brightness != null ? s.attributes.brightness / 255 : 1))) : 0;
+      // color: sólo luces de color (las blancas o de temperatura dejan el render como está)
+      const col = lit.map((s) => s.attributes).find((a) => Array.isArray(a.rgb_color) && !['color_temp', 'white', 'brightness', 'onoff'].includes(a.color_mode));
+      return { n: lit.length, op: lit.length ? (0.3 + 0.65 * bri).toFixed(2) : '0', rgb: col ? `rgb(${col.rgb_color.slice(0, 3).join(',')})` : '',
+        tint: col ? (0.45 * Math.max(0.4, bri)).toFixed(2) : '0', icons: m ? pinIcons(z, lit.length, m) : '' };
+    }
+    function paintPlans() {
+      if (!X.el || !X.el.querySelectorAll) return;
+      const setO = (e, v) => { if (e && e.style && e.style.fillOpacity !== v) e.style.fillOpacity = v; };
+      const m = M();
+      X.el.querySelectorAll('svg[data-pk]').forEach((svg) => {
+        const zones = X.planZ[svg.getAttribute('data-pk')]; if (!zones) return;
+        const dimg = svg.querySelector('.v-pday');
+        if (dimg) { const v = String(Math.round(dayMix() * 100) / 100); if (dimg.style.opacity !== v) dimg.style.opacity = v; }
+        const plan = svg.parentNode;
+        zones.forEach((z, i) => {
+          const L = zoneLook(z, m);
+          setO(svg.querySelector(`[data-zl="${i}"]`), L.op);
+          const t = svg.querySelector(`[data-zt="${i}"]`);
+          if (t) { if (L.rgb && t.getAttribute('fill') !== L.rgb) t.setAttribute('fill', L.rgb); setO(t, L.tint); }
+          const pin = plan && plan.querySelector && plan.querySelector(`.v-pin[data-zone="${i}"]`);
+          if (pin) {
+            if (pin.classList) pin.classList.toggle('on', L.n > 0);
+            const box = pin.querySelector('[data-pis]');
+            if (box && box.innerHTML !== L.icons) box.innerHTML = L.icons;
+          }
+        });
+      });
+      // pisos: el puntito en los que tienen luces prendidas
+      (X.planFloors || []).forEach((f, i) => {
+        const on = (f.zones || []).some((z) => (z.lights || []).some((id) => (st(id) || {}).state === 'on'));
+        X.el.querySelectorAll(`[data-fpk="${i}"]`).forEach((b) => { if (b.classList) b.classList.toggle('lit', on); });
+      });
+    }
     function planHTML(m, zoom, hint = true, fpos = 'below') {
       const P0 = X.layout.plan, fl = floorsOf(P0), fi = floorIdx(P0), p = fl[fi] || P0, sz = ['s', 'm', 'xl'].includes(zoom) ? ` sz-${zoom}` : '';
       const FP = ['below', 'above', 'side', 'bl', 'br', 'tl', 'tr'].includes(fpos) ? fpos : 'below', out = FP === 'below' || FP === 'above';
       fpos = FP;
-      const floorsBar = fl.length > 1 ? `<div class="v-floors f-${FP}">${fl.map((f, i) => { const on = (f.zones || []).some((z) => (z.lights || []).some((id) => (st(id) || {}).state === 'on')); return `<button data-floor="${i}" class="${i === fi ? 'on' : ''}" aria-label="${esc(floorName(P0, i))}">${esc(floorName(P0, i))}${on ? '<i></i>' : ''}</button>`; }).join('')}</div>` : '';
+      const floorsBar = fl.length > 1 ? `<div class="v-floors f-${FP}">${fl.map((f, i) => `<button data-floor="${i}" data-fpk="${i}" class="${i === fi ? 'on' : ''}" aria-label="${esc(floorName(P0, i))}">${esc(floorName(P0, i))}<i></i></button>`).join('')}</div>` : '';
+      X.planFloors = fl;
       if (!p || !p.image) return editing() ? '<div class="v-plan empty"><p>Subí el render de la casa en «Plano» para verlo acá.</p></div>' : '';
       const off = img(p.image), on = img(p.image_on || p.image), day = p.image_day ? img(p.image_day) : '';
-      const isDay = day && !isNight();
       const zones = p.zones || [];
       const pts = (poly) => poly.map(([x, y]) => `${(x * 1000).toFixed(1)},${(y * 1000).toFixed(1)}`).join(' ');
       const ar = p.aspect || X.aspect || 0.6;
       X.zonePolys = zones;
-      const zoneOn = (z) => (z.lights || []).filter((id) => (st(id) || {}).state === 'on').length;
       const cen = (z) => { const P = z.pin || [z.poly.reduce((a, q) => a + q[0], 0) / z.poly.length, z.poly.reduce((a, q) => a + q[1], 0) / z.poly.length]; return P; };
-      return `${fl.length > 1 && fpos === 'above' ? floorsBar : ''}<div class="v-plan${sz}" style="aspect-ratio:${ar};--ar:${ar}"><svg viewBox="0 0 1000 ${(1000 / ar).toFixed(0)}" preserveAspectRatio="none">
-        <defs>${zones.map((z, i) => `<mask id="vz${i}" maskUnits="userSpaceOnUse"><polygon points="${pts(z.poly.map(([x, y]) => [x, y / ar]))}" fill="#fff"/></mask>`).join('')}</defs>
-        <image href="${esc(isDay ? day : off)}" x="0" y="0" width="1000" height="${(1000 / ar).toFixed(0)}" preserveAspectRatio="none" data-planimg="1"/>
-        ${zones.map((z, i) => { const n = zoneOn(z); return n ? `<image href="${esc(on)}" x="0" y="0" width="1000" height="${(1000 / ar).toFixed(0)}" preserveAspectRatio="none" mask="url(#vz${i})" opacity="0.95"/>` : ''; }).join('')}
+      // Una sola capa «encendida» recortada por todos los ambientes (antes, una copia del render por ambiente prendido).
+      // Cada ambiente es un polígono de la máscara: su opacidad (brillo) y su color los pone paintPlans, con un fundido.
+      const pk = `vp${X.uid}-${String(X.curB || 'x').replace(/[^\w-]/g, '')}-${fi}`, H = (1000 / ar).toFixed(0), soft = !planLite();
+      X.planZ[pk] = zones;
+      const zp = (z) => pts(z.poly.map(([x, y]) => [x, y / ar]));
+      const imgT = (href, extra) => `<image href="${esc(href)}" x="0" y="0" width="1000" height="${H}" preserveAspectRatio="none"${extra}/>`;
+      return `${fl.length > 1 && fpos === 'above' ? floorsBar : ''}<div class="v-plan${sz}" style="aspect-ratio:${ar};--ar:${ar}"><svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" data-pk="${pk}">
+        <defs>${soft ? `<filter id="${pk}b" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="9"/></filter>` : ''}
+        <mask id="${pk}m" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="${H}"><g${soft ? ` filter="url(#${pk}b)"` : ''}>${zones.map((z, i) => `<polygon class="v-zl" data-zl="${i}" points="${zp(z)}" fill="#fff" style="fill-opacity:0"/>`).join('')}</g></mask></defs>
+        ${imgT(off, ' data-planimg="1"')}
+        ${day ? imgT(day, ' class="v-pday" style="opacity:0"') : ''}
+        ${imgT(on, ` class="v-pon" mask="url(#${pk}m)"`)}
+        <g class="v-ptint"${soft ? ` filter="url(#${pk}b)"` : ''}>${zones.map((z, i) => `<polygon class="v-zt" data-zt="${i}" points="${zp(z)}" style="fill-opacity:0"/>`).join('')}</g>
         ${zones.map((z, i) => `<polygon class="v-hit${editing() && ctx.edit.pz === i && ctx.edit.selected === X.curB ? ' zsel' : ''}" data-zone="${i}" points="${pts(z.poly.map(([x, y]) => [x, y / ar]))}"/>`).join('')}
-        </svg>${zones.map((z, i) => { const [x, y] = cen(z), n = zoneOn(z); return `<span class="v-pin ${n ? 'on' : ''}" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%" data-zone="${i}" data-zpin="1"${z.pin ? ' data-man="1"' : ''}>${pinIcons(z, n, m)}<b>${esc(z.name)}</b></span>`; }).join('')}
+        </svg>${zones.map((z, i) => { const [x, y] = cen(z); return `<span class="v-pin" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%" data-zone="${i}" data-zpin="1"${z.pin ? ' data-man="1"' : ''}><span class="v-pis" data-pis="${i}"></span><b>${esc(z.name)}</b></span>`; }).join('')}
         ${hint ? '<span class="v-ptag">Tocá un ambiente para prender o apagar · tocá su nombre para ver todo</span>' : ''}
         ${fl.length > 1 && !out ? floorsBar : ''}</div>${fl.length > 1 && fpos === 'below' ? floorsBar : ''}${elAdd('Dibujar un ambiente en el plano')}`;
     }
@@ -1226,10 +1306,14 @@
       // equipos nuevos que encontró la casa (sólo el titular y el instalador; en la app)
       if (window.MaeAlta && window.MaeAlta.notes) window.MaeAlta.notes().forEach((n) => out.push(n));
       m.openAcc.forEach((id) => out.push({ key: `open-${id}-${(st(id) || {}).last_changed}`, lvl: 'w', ic: 'gate', t: `${fname(id)} abierto`, d: 'Tocá para cerrarlo', a: 'Cerrar', run: () => c.access(id) }));
-      const S = (hass() || {}).states || {};
-      Object.keys(S).forEach((id) => {
+      // las pilas: la lista de sensores de batería se arma cada 5 minutos (antes se recorría toda la casa en cada cambio)
+      const S = (hass() || {}).states || {}, nS = Object.keys(S).length;
+      if (!X.batIds || Date.now() - X.batAt > 300e3 || X.batN !== nS) {
+        X.batIds = Object.keys(S).filter((id) => id.startsWith('sensor.') && S[id].attributes.device_class === 'battery'); X.batAt = Date.now(); X.batN = nS;
+      }
+      X.batIds.forEach((id) => {
         const s = S[id];
-        if (id.startsWith('sensor.') && s.attributes.device_class === 'battery') {
+        if (s) {
           const v = Number(s.state);
           if (Number.isFinite(v) && v <= 15) out.push({ key: `bat-${id}-${Math.round(v / 5)}`, lvl: '', ic: 'battery', t: `Pila baja: ${String(s.attributes.friendly_name || id).replace(/\s*(bater[ií]a|battery)\s*/i, ' ').trim()}`, d: `${Math.round(v)}%`, a: null });
         }
@@ -1544,6 +1628,7 @@
       if (X.sheet) renderSheet();
       mountLive();
       editMarks();
+      paintPlans();
       spreadPins();
       refreshXtra();
       if (X.avAbrir) { const id = X.avAbrir; X.avAbrir = null; openSheet('avisos', id === true ? null : id); }
@@ -1853,7 +1938,11 @@
       if (t.id === 'v-sheet' || t.closest('[data-close]')) return closeSheet();
       if (t.id === 'v-menu') { X.el.querySelector('#v-menu').classList.remove('show'); return; }
       const mm = t.closest('[data-m]'); if (mm) return menuAct(mm.dataset.m);
-      const tog = t.closest('[data-tog]'); if (tog) { vib(); const r = m.byId[tog.dataset.tog]; c.roomLights(tog.dataset.tog, !(r && r.lightsOn.length)); return; }
+      const tog = t.closest('[data-tog]'); if (tog) {
+        const r = m.byId[tog.dataset.tog], on = !(r && r.lightsOn.length);
+        if (r && !pendStart(on ? r.lightsCtl : r.lightsOn, on ? 'on' : 'off')) return undefined; // doble toque
+        vib(); c.roomLights(tog.dataset.tog, on); return;
+      }
       const na = t.closest('[data-na]'); if (na) { const n = notes(m)[+na.dataset.na]; if (n) { if (n.sug) c.runSuggestion(n.sug); else if (n.run) n.run(); dismiss(n); } return render(); }
       const nd = t.closest('[data-nd]'); if (nd) { const n = notes(m)[+nd.dataset.nd]; if (n) dismiss(n); return render(); }
       if (t.closest('[data-ndall]')) { notes(m).forEach(dismiss); return render(); }
@@ -2336,6 +2425,8 @@
       pauseLive(on) { if (!!X.livePaused === !!on) return; X.livePaused = !!on; X.cache = {}; X.partCache = {}; render(); },
       /** Tocaron la notificación: la campanita, en ese aviso. Si el inicio está tapado, se abre apenas vuelva a verse. */
       openAvisos(id) { if (!X.el || X.el.hidden || !X.el.querySelector('#v-sheet')) { X.avAbrir = id || true; return; } X.avAbrir = null; openSheet('avisos', id || null); },
+      /** Cómo se ve cada ambiente de los planos dibujados (lo que pinta paintPlans; para las pruebas). */
+      planLook() { const m = M(); return Object.values(X.planZ).map((zs) => zs.map((z) => zoneLook(z, m))); },
       destroy() { X.destroyed = true; if (typeof X.avUn === 'function') X.avUn(); closeXtra(); clearInterval(X.camT); clearInterval(X.fastT); clearInterval(X.clockT); if (typeof removeEventListener === 'function') removeEventListener('resize', onResize); el.removeEventListener('click', onClick); el.innerHTML = ''; },
       _test: { notes, X, run },
     };
