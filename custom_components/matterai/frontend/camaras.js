@@ -7,7 +7,10 @@
  *   - pasar de cámara (deslizando o con las flechas);
  *   - zoom (pellizco, doble toque, rueda del mouse) y moverse por la imagen;
  *   - pantalla completa;
- *   - en las de Frigate: eventos y grabaciones por hora. En las demás ese botón no aparece.
+ *   - en las de Frigate: eventos y grabaciones por hora. En las demás ese botón no aparece;
+ *   - cámaras que se mueven (PTZ): cruceta, zoom y posiciones guardadas, con lo que la cámara tenga en Home Assistant
+ *     (botones «PTZ arriba/abajo…» como EZVIZ o Reolink, o el servicio onvif.ptz); y el volumen: el del sonido en vivo
+ *     y el del parlante de la cámara si lo tiene (una entidad number de volumen).
  * Un solo video a la vez. Los controles aparecen al tocar y se esconden solos: no tapan la imagen.
  *
  *   const el = document.createElement('mae-cam');
@@ -28,6 +31,9 @@
     rec: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>', mute: '<path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M16 9l5 6M21 9l-5 6"/>',
     sound: '<path d="M4 9.5h3l4-3.5v12l-4-3.5H4z"/><path d="M15.5 9a4.5 4.5 0 010 6M18 6.5a8 8 0 010 11"/>',
     live: '<circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    ptz: '<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>',
+    up: '<path d="M6 15l6-6 6 6"/>', down: '<path d="M6 9l6 6 6-6"/>', left: '<path d="M15 6l-6 6 6 6"/>', right: '<path d="M9 6l6 6-6 6"/>',
+    zin: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3M8 11h6M11 8v6"/>', zout: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3M8 11h6"/>',
   };
   const ic = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[k]}</svg>`;
   // lo que detecta Frigate, en castellano
@@ -98,6 +104,19 @@
   .hr b{display:block;font-size:15px}.hr small{opacity:.7;font-size:11.5px}.hr.on{outline:2px solid #f2b766}
   .more{display:block;margin:12px auto 0;border:0;border-radius:999px;padding:9px 18px;background:rgba(127,137,155,.25);color:inherit;font:inherit;font-weight:600;cursor:pointer}
   .hint{opacity:.65;font-size:13px;padding:10px 2px}
+  /* PTZ y volumen: queda abierto mientras se usa (no se esconde con los demás controles) */
+  .pad{position:absolute;left:10px;bottom:52px;display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;max-width:calc(100% - 20px);pointer-events:auto;z-index:3}
+  .cross{display:grid;grid-template-columns:repeat(3,40px);grid-template-rows:repeat(3,40px);gap:2px;padding:4px;border-radius:50%;background:rgba(0,0,0,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .cross .b{width:40px;height:40px;padding:9px;background:rgba(255,255,255,.08);touch-action:none}
+  .cross .b.on{background:rgba(242,183,102,.85);color:#1b1408}
+  .cross .u{grid-area:1/2}.cross .l{grid-area:2/1}.cross .r{grid-area:2/3}.cross .d{grid-area:3/2}
+  .zcol{display:flex;flex-direction:column;gap:8px}
+  .zcol .b{touch-action:none}
+  .pset{display:flex;gap:6px;flex-wrap:wrap;max-width:260px}
+  .pset button{border:0;border-radius:999px;padding:6px 11px;background:rgba(0,0,0,.55);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .vol{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(0,0,0,.55);font-size:12px;font-weight:600;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  .vol input{width:110px;accent-color:#f2b766}
+  .b.act{background:rgba(242,183,102,.85);color:#1b1408}
   `;
 
   class MaeCam extends HTMLElement {
@@ -114,12 +133,14 @@
           <div class="load" id="ld"></div>
           <div class="msg" id="ms"></div>
           <div class="name" id="nm"></div>
+          <div class="pad" id="pd" hidden></div>
           <div class="ov"><div class="dots" id="dt"></div>
             <button class="b nav p" data-a="prev" aria-label="Cámara anterior">${ic('prev')}</button>
             <button class="b nav n" data-a="next" aria-label="Cámara siguiente">${ic('next')}</button>
             <div class="top"><button class="b" data-a="live" id="bl" hidden aria-label="Volver al vivo">${ic('x')}</button></div>
             <div class="bar">
               <button class="b" data-a="rec" id="br" hidden aria-label="Eventos y grabaciones">${ic('rec')}</button>
+              <button class="b" data-a="ptz" id="bp" hidden aria-label="Mover la cámara y volumen">${ic('ptz')}</button>
               <button class="b" data-a="mute" id="bm" aria-label="Sonido">${ic('mute')}</button>
               <button class="b" data-a="full" id="bf" aria-label="Pantalla completa">${ic('full')}</button>
             </div></div>
@@ -128,6 +149,7 @@
       this.$ = $;
       this._wrap = this.shadowRoot.querySelector('.wrap');
       this._bindGestures();
+      this.$('pd').addEventListener('pointerdown', (e) => e.stopPropagation()); // tocar la cruceta no es tocar la imagen
       this.shadowRoot.addEventListener('click', (e) => this._onClick(e));
       this._onFs = () => this._syncFs();
       this._onResize = () => { if (this.classList.contains('fs')) this._syncFs(); };
@@ -160,6 +182,7 @@
         if (st && this._stream.stateObj !== st) this._stream.stateObj = st;
       }
       if (this._hls) this._hls.hass = h;
+      if (this._pad) this._paintPad(); // el volumen del parlante al día
     }
     get hass() { return this._hass; }
     _cam() { return this._cfg.cameras[this._i]; }
@@ -176,7 +199,7 @@
     disconnectedCallback() {
       document.removeEventListener('fullscreenchange', this._onFs);
       window.removeEventListener('resize', this._onResize);
-      clearTimeout(this._uiT); clearInterval(this._snapT);
+      clearTimeout(this._uiT); clearInterval(this._snapT); this._ptzStop();
       if (!this._moving) this._drop();
     }
 
@@ -195,6 +218,7 @@
     async _show() {
       if (!this._hass || !this.isConnected) return;
       const id = this._cam(), st = this._state(id), tok = (this._tok = (this._tok || 0) + 1);
+      this._ptzStop();
       this._clip = null; this._drop(); this._resetZoom();
       this._paintChrome();
       const ms = this.$('ms'), po = this.$('po');
@@ -220,7 +244,7 @@
         if (tok !== this._tok || !el.isConnected) { clearInterval(this._snapT); return; }
         const all = el.shadowRoot ? deep(el.shadowRoot, []) : [];
         const ok = all.some((x) => (x.tagName === 'VIDEO' && x.readyState >= 2 && x.videoWidth > 0) || (x.tagName === 'IMG' && x.complete && x.naturalWidth > 0));
-        if (ok) { clearInterval(this._snapT); this.$('ld').classList.add('off'); po.classList.add('off'); this._log(`cámara ${id}: con imagen en ${((Date.now() - t0) / 1000).toFixed(1)} s`); } else if (Date.now() - t0 > 45000) { clearInterval(this._snapT); this.$('ld').classList.add('off'); this.$('ms').textContent = `No llega el video de ${this._title(id)}.`; this._log(`cámara ${id}: sin imagen en 45 s`); }
+        if (ok) { clearInterval(this._snapT); if (this._vol != null && !this._muted) { const v = this._video(); if (v) v.volume = this._vol; } this.$('ld').classList.add('off'); po.classList.add('off'); this._log(`cámara ${id}: con imagen en ${((Date.now() - t0) / 1000).toFixed(1)} s`); } else if (Date.now() - t0 > 45000) { clearInterval(this._snapT); this.$('ld').classList.add('off'); this.$('ms').textContent = `No llega el video de ${this._title(id)}.`; this._log(`cámara ${id}: sin imagen en 45 s`); }
       }, 300);
       this._frigate(id).then(() => { if (tok === this._tok) this._paintChrome(); });
       if (this._cfg.mode === 'page') this._paintPanel();
@@ -242,7 +266,114 @@
       this.$('bl').hidden = !this._clip;
       this.$('bm').hidden = !!this._clip;   // las grabaciones traen sus propios controles
       this.$('bm').innerHTML = ic(this._muted ? 'mute' : 'sound');
+      const ctl = this._ctl(id), any = !this._clip && (ctl.dirs.length || ctl.zoom || ctl.presets || ctl.speaker || !this._muted);
+      this.$('bp').hidden = !any;
+      this.$('bp').classList.toggle('act', !!this._pad && any);
+      if (!any) this._pad = false;
+      this._paintPad();
       this.$('bf').innerHTML = ic(this._isFs() ? 'exit' : 'full');
+    }
+
+    /* ───────── PTZ y volumen ───────── */
+    /** Lo que tiene esta cámara en Home Assistant (de su mismo dispositivo): direcciones, zoom, posiciones guardadas,
+     *  parlante. Botones «PTZ …» (EZVIZ, Reolink…) o, si es ONVIF, su servicio. */
+    _ctl(id) {
+      const h = this._hass || {}, E = h.entities || {};
+      // se recalcula sólo si cambió la cámara o el registro de la casa (no en cada cambio de estado)
+      const nS = h.states ? Object.keys(h.states).length : 0;
+      if (this._ctlC && this._ctlC.id === id && this._ctlC.E === E && this._ctlC.n === nS) return this._ctlC.v;
+      const v = this._ctl0(id, h, E);
+      this._ctlC = { id, E, n: nS, v };
+      return v;
+    }
+    _ctl0(id, h, E) {
+      const S = h.states || {}, me = E[id] || {};
+      const out = { dirs: [], btn: {}, onvif: false, zoom: false, presets: null, speaker: null };
+      if (!id) return out;
+      const dev = me.device_id;
+      const sib = dev ? Object.values(E).filter((e) => e.device_id === dev && e.entity_id !== id) : [];
+      const txt = (e) => `${e.entity_id} ${(e.name || '')} ${((S[e.entity_id] || {}).attributes || {}).friendly_name || ''}`.toLowerCase().replace(/[\s-]+/g, '_');
+      const KEYS = { up: /(^|_)(up|arriba|tilt_up)(_|$)/, down: /(^|_)(down|abajo|tilt_down)(_|$)/, left: /(^|_)(left|izquierda|pan_left)(_|$)/,
+        right: /(^|_)(right|derecha|pan_right)(_|$)/, zin: /zoom_?(in|mas|\+|acercar)/, zout: /zoom_?(out|menos|-|alejar)/, stop: /(^|_)(stop|parar|detener)(_|$)/ };
+      sib.filter((e) => e.entity_id.startsWith('button.')).forEach((e) => {
+        const t = txt(e);
+        if (!/ptz|move|mover|pan|tilt|zoom/.test(t)) return; // un «volumen arriba» no es mover la cámara
+        Object.keys(KEYS).forEach((k) => { if (!out.btn[k] && KEYS[k].test(t)) out.btn[k] = e.entity_id; });
+      });
+      if (!out.btn.up && !out.btn.left && me.platform === 'onvif') out.onvif = true;
+      out.dirs = ['up', 'down', 'left', 'right'].filter((k) => out.btn[k] || out.onvif);
+      out.zoom = !!(out.btn.zin || out.btn.zout || out.onvif);
+      // posiciones guardadas: un select del mismo equipo con «preset» (Reolink, Tapo…)
+      const ps = sib.find((e) => e.entity_id.startsWith('select.') && /preset|posici/.test(txt(e)) && S[e.entity_id]);
+      if (ps) { const o = (S[ps.entity_id].attributes || {}).options || []; if (o.length) out.presets = { id: ps.entity_id, options: o.slice(0, 12) }; }
+      // parlante: un number de volumen del mismo equipo
+      const vol = sib.find((e) => e.entity_id.startsWith('number.') && /volum|speaker|parlante|altavoz/.test(txt(e)) && S[e.entity_id]);
+      if (vol) out.speaker = vol.entity_id;
+      return out;
+    }
+    _call(domain, service, data) {
+      const h = this._hass; if (!h || typeof h.callService !== 'function') return;
+      try { Promise.resolve(h.callService(domain, service, data)).catch(() => this._log(`cámaras: falló ${domain}.${service}`)); } catch (_) { /* sin conexión */ }
+    }
+    /** Mover mientras se mantiene apretado: los botones de un paso se repiten; ONVIF se mueve de a ratos; al soltar, «parar». */
+    _ptzStart(k) {
+      const id = this._cam(), c = this._ctl(id);
+      this._ptzStop();
+      const ONV = { up: { tilt: 'UP' }, down: { tilt: 'DOWN' }, left: { pan: 'LEFT' }, right: { pan: 'RIGHT' }, zin: { zoom: 'ZOOM_IN' }, zout: { zoom: 'ZOOM_OUT' } };
+      const once = () => {
+        if (c.btn[k]) this._call('button', 'press', { entity_id: c.btn[k] });
+        else if (c.onvif && ONV[k]) this._call('onvif', 'ptz', Object.assign({ entity_id: id, move_mode: 'ContinuousMove', continuous_duration: 0.5, speed: 0.5 }, ONV[k]));
+      };
+      once();
+      this._ptzK = k;
+      this._ptzT = setInterval(once, c.btn.stop ? 2500 : 650); // con «parar» la cámara sigue sola hasta soltar
+      try { if (navigator.vibrate) navigator.vibrate(8); } catch (_) { /* sin vibración */ }
+      this._paintPad();
+    }
+    _ptzStop() {
+      if (!this._ptzT) return;
+      clearInterval(this._ptzT); this._ptzT = null; this._ptzK = null;
+      const c = this._ctl(this._cam());
+      if (c.btn.stop) this._call('button', 'press', { entity_id: c.btn.stop });
+      else if (c.onvif) this._call('onvif', 'ptz', { entity_id: this._cam(), move_mode: 'Stop' });
+      this._paintPad();
+    }
+    _presetGo(v) {
+      const c = this._ctl(this._cam());
+      if (c.presets && v) this._call('select', 'select_option', { entity_id: c.presets.id, option: v });
+    }
+    /** El video de adentro del reproductor (para el volumen del sonido en vivo). */
+    _video() {
+      const deep = (root) => { for (const x of root.querySelectorAll('*')) { if (x.tagName === 'VIDEO') return x; if (x.shadowRoot) { const v = deep(x.shadowRoot); if (v) return v; } } return null; };
+      return this._stream && this._stream.shadowRoot ? deep(this._stream.shadowRoot) : null;
+    }
+    _paintPad() {
+      const pd = this.$('pd'); if (!pd) return;
+      if (!this._pad || this._clip) { pd.hidden = true; pd.innerHTML = ''; this._padSig = ''; return; }
+      const id = this._cam(), c = this._ctl(id), S = (this._hass || {}).states || {};
+      const spk = c.speaker && S[c.speaker], a = (spk && spk.attributes) || {};
+      // sin volver a armarlo si no cambió (así no se corta el arrastre del volumen)
+      const sig = JSON.stringify([id, c.dirs, c.zoom, c.presets, c.speaker, this._muted, this._ptzK, !!spk]);
+      pd.hidden = false;
+      if (sig === this._padSig) { const r = pd.querySelector('[data-spk]'); if (r && spk && document.activeElement !== r && this.shadowRoot.activeElement !== r) r.value = spk.state; return; }
+      this._padSig = sig;
+      const db = (k, cls, label) => `<button class="b ${cls}${this._ptzK === k ? ' on' : ''}" data-ptz="${k}" aria-label="${label}">${ic(k)}</button>`;
+      const dir = (k) => (c.dirs.includes(k) ? k : null);
+      pd.innerHTML = `${c.dirs.length ? `<div class="cross">${dir('up') ? db('up', 'u', 'Arriba') : ''}${dir('left') ? db('left', 'l', 'Izquierda') : ''}${dir('right') ? db('right', 'r', 'Derecha') : ''}${dir('down') ? db('down', 'd', 'Abajo') : ''}</div>` : ''}
+        ${c.zoom ? `<div class="zcol">${c.btn.zin || c.onvif ? db('zin', '', 'Acercar') : ''}${c.btn.zout || c.onvif ? db('zout', '', 'Alejar') : ''}</div>` : ''}
+        ${c.presets ? `<div class="pset">${c.presets.options.map((o) => `<button data-a="preset" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
+        ${!this._muted && !IOS ? '<label class="vol">Sonido<input type="range" min="0" max="100" step="5" data-lvol value="' + Math.round(((this._vol != null ? this._vol : 1)) * 100) + '"></label>' : ''}
+        ${spk ? `<label class="vol">Parlante<input type="range" min="${+a.min || 0}" max="${+a.max || 100}" step="${+a.step || 1}" data-spk value="${esc(spk.state)}"></label>` : ''}`;
+      // mantener apretado = mover; soltar (o salir del botón) = parar
+      pd.querySelectorAll('[data-ptz]').forEach((b) => {
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); try { b.setPointerCapture(e.pointerId); } catch (_) { /* nada */ } this._ptzStart(b.dataset.ptz); });
+        ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => b.addEventListener(t, () => this._ptzStop()));
+        b.addEventListener('contextmenu', (e) => e.preventDefault());
+      });
+      const lv = pd.querySelector('[data-lvol]');
+      if (lv) lv.addEventListener('input', () => { this._vol = (+lv.value || 0) / 100; const v = this._video(); if (v) v.volume = this._vol; });
+      const sr = pd.querySelector('[data-spk]');
+      if (sr) sr.addEventListener('change', () => this._call('number', 'set_value', { entity_id: c.speaker, value: +sr.value }));
     }
 
     /* ───────── gestos: tocar, deslizar, zoom ───────── */
@@ -278,7 +409,7 @@
       let start = null, moved = false, lastTap = 0, pinch = null, noSwipe = false; // noSwipe: el gesto empezó con zoom o fue un pellizco
       const pts = () => [...this._ptr.values()];
       st.addEventListener('pointerdown', (e) => {
-        if (e.target.closest && e.target.closest('button')) return;
+        if (e.target.closest && (e.target.closest('button') || e.target.closest('.pad'))) return;
         if (this._clip) return; // las grabaciones se manejan con sus controles
         this._ptr.set(e.pointerId, this._pt(e));
         try { st.setPointerCapture(e.pointerId); } catch (_) { /* sin captura */ }
@@ -328,6 +459,8 @@
       else if (a === 'full') this._toggleFs();
       else if (a === 'mute') { this._muted = !this._muted; this._show(); } // el audio se pide al conectar: se vuelve a conectar con o sin sonido
       else if (a === 'live') this._show();
+      else if (a === 'ptz') { this._pad = !this._pad; this._paintChrome(); }
+      else if (a === 'preset') this._presetGo(b.dataset.v);
       else if (a === 'rec') this._openRec();
       else if (a === 'tab') { this._tab = b.dataset.v; this._paintPanel(); }
       else if (a === 'ev') this._playEvent(b.dataset.id);

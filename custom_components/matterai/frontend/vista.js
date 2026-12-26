@@ -530,7 +530,7 @@
   const GRADS = Object.fromEntries(GRAD_LIST.map((g) => [g[0], g[2]]));
 
   function create(el, ctx) {
-    const X = { el, ctx, view: null, layout: null, sheet: null, menuFor: null, hidePlayer: false, cache: {}, signed: {}, planZ: {}, uid: Math.random().toString(36).slice(2, 7), held: false, camT: null, hist: {}, simOver: null, shown: {}, curB: null, live: {}, colSig: {}, partCache: {},
+    const X = { el, ctx, view: null, layout: null, sheet: null, menuFor: null, hidePlayer: false, cache: {}, signed: {}, planZ: {}, pz: {}, uid: Math.random().toString(36).slice(2, 7), held: false, camT: null, hist: {}, simOver: null, shown: {}, curB: null, live: {}, colSig: {}, partCache: {},
       dismissed: new Set(load('matterai.vista.dismissed', [])) };
     const card = () => ctx.card;
     const hass = () => ctx.hass && ctx.hass();
@@ -1246,7 +1246,8 @@
         const zones = X.planZ[svg.getAttribute('data-pk')]; if (!zones) return;
         const dimg = svg.querySelector('.v-pday');
         if (dimg) { const v = String(Math.round(dayMix() * 100) / 100); if (dimg.style.opacity !== v) dimg.style.opacity = v; }
-        const plan = svg.parentNode;
+        const plan = svg.closest ? svg.closest('.v-plan') : svg.parentNode;
+        applyPz(plan);
         zones.forEach((z, i) => {
           const L = zoneLook(z, m);
           setO(svg.querySelector(`[data-zl="${i}"]`), L.op);
@@ -1265,6 +1266,46 @@
         const on = (f.zones || []).some((z) => (z.lights || []).some((id) => (st(id) || {}).state === 'on'));
         X.el.querySelectorAll(`[data-fpk="${i}"]`).forEach((b) => { if (b.classList) b.classList.toggle('lit', on); });
       });
+    }
+    /* ── Plano: pellizcar para agrandar y mover con un dedo (agrandado). Los carteles quedan del mismo tamaño. ── */
+    function applyPz(pl) {
+      if (!pl || !pl.querySelector || !pl.dataset) return;
+      const pz = pl.querySelector('.v-pz'); if (!pz || !pz.style) return;
+      const z = X.pz[pl.dataset.ppk] || { s: 1, x: 0, y: 0 }, w = pl.clientWidth || 0, h = pl.clientHeight || 0;
+      z.s = Math.max(1, Math.min(4, z.s)); z.x = Math.min(0, Math.max(w - w * z.s, z.x)); z.y = Math.min(0, Math.max(h - h * z.s, z.y));
+      const on = z.s > 1.01, tr = on ? `translate(${z.x.toFixed(1)}px,${z.y.toFixed(1)}px) scale(${z.s.toFixed(3)})` : '';
+      if (pz.style.transform !== tr) { pz.style.transform = tr; pz.style.setProperty('--pzs', on ? z.s.toFixed(3) : '1'); }
+      if (pl.classList) pl.classList.toggle('pzd', on);
+    }
+    function bindPlanZoom() {
+      if (!el || !el.addEventListener) return;
+      const P = new Map(); let g = null;
+      const at = (e, pl) => { const r = pl.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+      el.addEventListener('pointerdown', (e) => {
+        const pl = e.target.closest && e.target.closest('.v-plan'); if (!pl || editing() || !pl.dataset.ppk || e.target.closest('button')) return;
+        if (g && g.pl !== pl) { P.clear(); g = null; }
+        P.set(e.pointerId, at(e, pl));
+        const z = X.pz[pl.dataset.ppk] || (X.pz[pl.dataset.ppk] = { s: 1, x: 0, y: 0 });
+        if (P.size === 2) { const [a, b] = [...P.values()]; g = { pl, pinch: true, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, s: z.s, moved: true }; }
+        else if (P.size === 1) g = { pl, pinch: false, last: at(e, pl), moved: false, zoomed: z.s > 1.01 };
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!g || !P.has(e.pointerId)) return;
+        const pl = g.pl, p = at(e, pl), z = X.pz[pl.dataset.ppk];
+        P.set(e.pointerId, p);
+        if (g.pinch && P.size >= 2) {
+          const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y) || 1, c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const k = Math.max(1, Math.min(4, g.s * (d / g.d))) / z.s;
+          z.x = c.x - (c.x - z.x) * k; z.y = c.y - (c.y - z.y) * k; z.s *= k;
+          applyPz(pl); X.pzAt = Date.now(); e.preventDefault(); return;
+        }
+        if (!g.pinch && g.zoomed) {
+          const dx = p.x - g.last.x, dy = p.y - g.last.y; g.last = p;
+          if (Math.abs(dx) + Math.abs(dy) > 1) { z.x += dx; z.y += dy; applyPz(pl); if (!g.moved && Math.abs(dx) + Math.abs(dy) > 0) g.moved = true; X.pzAt = Date.now(); e.preventDefault(); }
+        }
+      }, { passive: false });
+      const up = (e) => { if (!P.has(e.pointerId)) return; P.delete(e.pointerId); if (!P.size) { if (g && g.moved) X.pzAt = Date.now(); g = null; } };
+      el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
     }
     function planHTML(m, zoom, hint = true, fpos = 'below') {
       const P0 = X.layout.plan, fl = floorsOf(P0), fi = floorIdx(P0), p = fl[fi] || P0, sz = ['s', 'm', 'xl'].includes(zoom) ? ` sz-${zoom}` : '';
@@ -1285,7 +1326,7 @@
       X.planZ[pk] = zones;
       const zp = (z) => pts(z.poly.map(([x, y]) => [x, y / ar]));
       const imgT = (href, extra) => `<image href="${esc(href)}" x="0" y="0" width="1000" height="${H}" preserveAspectRatio="none"${extra}/>`;
-      return `${fl.length > 1 && fpos === 'above' ? floorsBar : ''}<div class="v-plan${sz}" style="aspect-ratio:${ar};--ar:${ar}"><svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" data-pk="${pk}">
+      return `${fl.length > 1 && fpos === 'above' ? floorsBar : ''}<div class="v-plan${sz}" style="aspect-ratio:${ar};--ar:${ar}" data-ppk="${pk}"><div class="v-pz"><svg viewBox="0 0 1000 ${H}" preserveAspectRatio="none" data-pk="${pk}">
         <defs>${soft ? `<filter id="${pk}b" x="-5%" y="-5%" width="110%" height="110%"><feGaussianBlur stdDeviation="9"/></filter>` : ''}
         <mask id="${pk}m" maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="${H}"><g${soft ? ` filter="url(#${pk}b)"` : ''}>${zones.map((z, i) => `<polygon class="v-zl" data-zl="${i}" points="${zp(z)}" fill="#fff" style="fill-opacity:0"/>`).join('')}</g></mask></defs>
         ${imgT(off, ' data-planimg="1"')}
@@ -1293,8 +1334,8 @@
         ${imgT(on, ` class="v-pon" mask="url(#${pk}m)"`)}
         <g class="v-ptint"${soft ? ` filter="url(#${pk}b)"` : ''}>${zones.map((z, i) => `<polygon class="v-zt" data-zt="${i}" points="${zp(z)}" style="fill-opacity:0"/>`).join('')}</g>
         ${zones.map((z, i) => `<polygon class="v-hit${editing() && ctx.edit.pz === i && ctx.edit.selected === X.curB ? ' zsel' : ''}" data-zone="${i}" points="${pts(z.poly.map(([x, y]) => [x, y / ar]))}"/>`).join('')}
-        </svg>${zones.map((z, i) => { const [x, y] = cen(z); return `<span class="v-pin" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%" data-zone="${i}" data-zpin="1"${z.pin ? ' data-man="1"' : ''}><span class="v-pis" data-pis="${i}"></span><b>${esc(z.name)}</b></span>`; }).join('')}
-        ${hint ? '<span class="v-ptag">Tocá un ambiente para prender o apagar · tocá su nombre para ver todo</span>' : ''}
+        </svg>${zones.map((z, i) => { const [x, y] = cen(z); return `<span class="v-pin" style="left:${(x * 100).toFixed(2)}%;top:${(y * 100).toFixed(2)}%" data-zone="${i}" data-zpin="1"${z.pin ? ' data-man="1"' : ''}><span class="v-pis" data-pis="${i}"></span><b>${esc(z.name)}</b></span>`; }).join('')}</div><button class="v-pzx" data-pzx aria-label="Ver el plano entero">${ic('x')}</button>
+        ${hint ? '<span class="v-ptag">Tocá un ambiente para prender o apagar · mantenelo para el brillo · pellizcá para agrandar</span>' : ''}
         ${fl.length > 1 && !out ? floorsBar : ''}</div>${fl.length > 1 && fpos === 'below' ? floorsBar : ''}${elAdd('Dibujar un ambiente en el plano')}`;
     }
 
@@ -1693,6 +1734,7 @@
       if (!X.el.querySelectorAll) return;
       X.el.querySelectorAll('.v-plan').forEach((pl) => {
         const R = pl.getBoundingClientRect && pl.getBoundingClientRect(); if (!R || !R.height) return;
+        if (pl.classList && pl.classList.contains('pzd')) return;
         const pins = [...pl.querySelectorAll('.v-pin')];
         pins.forEach((q) => { if (q.dataset.oy) q.style.top = q.dataset.oy; else q.dataset.oy = q.style.top; });
         const free = (q) => !q.dataset.man;
@@ -1816,6 +1858,26 @@
           : avisos().length ? '' : `<div class="v-empty big">${ic('bell')}<p>No hay avisos. Todo en orden en tu casa.</p></div>`) + avisosHTML();
       }
       { const ws = X.el.querySelector('#v-sheet'); if (ws && ws.classList) ws.classList.toggle('foto', X.sheet === 'avisos' && !!X.sheetArg); }
+      if (X.sheet === 'zona') {
+        const zz = (X.zonePolys || [])[+X.sheetArg], rr = zz && roomByName(m, zz.room || zz.name);
+        if (!zz) { closeSheet(); return; }
+        const ids = (zz.lights || []).filter((id) => st(id));
+        const on = ids.filter((id) => st(id).state === 'on').length;
+        const SW = [['Cálido', 'k2700', '255,180,107'], ['Blanco', 'k4500', '255,236,214'], ['Frío', 'k6500', '214,228,255'], ['Rojo', '255,40,40'], ['Naranja', '255,128,0'],
+          ['Verde', '40,220,90'], ['Azul', '40,90,255'], ['Violeta', '160,60,255'], ['Rosa', '255,80,170']];
+        h = hd(zz.name, on ? `${on} prendida${on > 1 ? 's' : ''}` : 'Apagado') + `<div class="v-list2">${ids.map((id) => {
+          const s = st(id), a = s.attributes, isOn = s.state === 'on', modes = a.supported_color_modes || [];
+          const dim = id.startsWith('light.') && (a.brightness != null || modes.some((x) => x !== 'onoff'));
+          const rgb = modes.some((x) => ['hs', 'rgb', 'rgbw', 'rgbww', 'xy'].includes(x)), ct = modes.includes('color_temp') || rgb;
+          const pct = isOn && a.brightness != null ? Math.max(1, Math.round((a.brightness / 255) * 100)) : 0;
+          const sw = SW.filter((x) => (x.length === 3 ? ct : rgb));
+          return `<div class="v-lt ${isOn ? 'on' : ''}"><div class="v-row"><span class="v-bic">${ic('bulb')}</span><span class="v-tx"><b>${esc(fname(id))}</b><span>${isOn ? (pct ? `${pct}%` : 'Prendida') : 'Apagada'}</span></span>
+            <button class="v-pw ${isOn ? 'on' : ''}" data-ent="${esc(id)}" aria-label="Prender o apagar"></button></div>
+            ${dim ? `<input class="v-bri" type="range" min="1" max="100" value="${pct || 1}" style="--p:${pct}%" data-bri="${esc(id)}" aria-label="Brillo de ${esc(fname(id))}">` : ''}
+            ${sw.length ? `<div class="v-lcols">${sw.map((x) => { const v = x[1], col = x.length === 3 ? x[2] : x[1];
+              return `<button class="v-lcol" data-lcol="${esc(id)}" data-v="${v}" style="--c:rgb(${col})" aria-label="${x[0]}" title="${x[0]}"></button>`; }).join('')}</div>` : ''}</div>`;
+        }).join('')}</div>${rr ? `<button class="v-allb" data-zroom="${esc(rr.id)}">Ver todo el ambiente</button>` : ''}`;
+      }
       if (X.sheet === 'casa') {
         const pins = (X.roomNames || []).map((n) => (roomByName(m, n) || {}).id);
         h = hd('Toda la casa', `${m.rooms.length} ambientes`) + `<div class="v-rooms">${m.rooms.map((r) => roomRow(r, pins.includes(r.id))).join('')}</div>
@@ -1902,6 +1964,8 @@
     function blockOf(elx) { const s = elx.closest('[data-block]'); return s && X.layout.blocks.find((b) => b.id === s.dataset.block); }
     function onClick(e) {
       if (X.held) { X.held = false; return; }
+      if (Date.now() - (X.pzAt || 0) < 400 && e.target.closest && e.target.closest('.v-plan')) return; // fue un pellizco o un arrastre
+      { const zx = e.target.closest && e.target.closest('[data-pzx]'); if (zx) { const pl = zx.closest('.v-plan'); if (pl) { X.pz[pl.dataset.ppk] = { s: 1, x: 0, y: 0 }; applyPz(pl); } return; } }
       const c = card(), m = M(); if (!c || !m) return;
       const t = e.target;
       if (editing()) {
@@ -1938,6 +2002,12 @@
       if (t.id === 'v-sheet' || t.closest('[data-close]')) return closeSheet();
       if (t.id === 'v-menu') { X.el.querySelector('#v-menu').classList.remove('show'); return; }
       const mm = t.closest('[data-m]'); if (mm) return menuAct(mm.dataset.m);
+      const lc = t.closest('[data-lcol]'); if (lc) {
+        vib(); const v = lc.dataset.v, id = lc.dataset.lcol;
+        c.call('light', 'turn_on', /^k\d+$/.test(v) ? { entity_id: id, color_temp_kelvin: +v.slice(1) } : { entity_id: id, rgb_color: v.split(',').map(Number) });
+        return;
+      }
+      const zr = t.closest('[data-zroom]'); if (zr) { closeSheet(); return c.openRoom(zr.dataset.zroom); }
       const tog = t.closest('[data-tog]'); if (tog) {
         const r = m.byId[tog.dataset.tog], on = !(r && r.lightsOn.length);
         if (r && !pendStart(on ? r.lightsCtl : r.lightsOn, on ? 'on' : 'off')) return undefined; // doble toque
@@ -2031,7 +2101,11 @@
         X.held = true; vib();
         const m = M();
         if (r.dataset.room) { r.classList.add('press'); setTimeout(() => r.classList.remove('press'), 500); openPinMenu(r.dataset.room); }
-        else if (r.dataset.zone) { const zz = X.zonePolys[+r.dataset.zone], rr = zz && roomByName(m, zz.room || zz.name); if (rr) card().openRoom(rr.id); }
+        else if (r.dataset.zone) {
+          if (Date.now() - (X.pzAt || 0) < 600) return; // era un pellizco
+          const zz = X.zonePolys[+r.dataset.zone], rr = zz && roomByName(m, zz.room || zz.name);
+          if (zz && (zz.lights || []).length) openSheet('zona', +r.dataset.zone); else if (rr) card().openRoom(rr.id);
+        }
         else if (r.dataset.ent || r.dataset.gate) ctx.openEntity(r.dataset.ent || r.dataset.gate);
         else if (r.dataset.it) { const b = blockOf(r), it = b && (b.cfg.items || [])[+r.dataset.it]; if (it && it.hold) run(it.hold, it); else if (it && it.entity) ctx.openEntity(it.entity); }
       }, 520);
@@ -2042,6 +2116,7 @@
       swipe = null;
     };
     el.addEventListener('click', onClick);
+    bindPlanZoom();
     el.addEventListener('pointerdown', onDown);
     ['pointerup', 'pointerleave', 'pointercancel'].forEach((ev) => el.addEventListener(ev, onUp));
     el.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-room],[data-zone],[data-it],[data-ent],[data-gate]')) e.preventDefault(); });
@@ -2392,17 +2467,26 @@
     if (typeof addEventListener === 'function') addEventListener('keydown', (e) => { if (e.key === 'Escape' && dnd) endDnd(false); });
     // el navegador no arrastra imágenes ni textos por su cuenta mientras se edita
     el.addEventListener('dragstart', (e) => { if (editing()) e.preventDefault(); });
+    /** Una foto de cámara que está a la vista (las que quedaron fuera de la pantalla no se piden: datos y batería). */
+    const inView = (im) => {
+      if (!im.getBoundingClientRect || typeof innerHeight !== 'number') return true;
+      const r = im.getBoundingClientRect();
+      return r.width > 0 && r.bottom > -80 && r.top < innerHeight + 80 && r.right > 0 && r.left < innerWidth;
+    };
     const refreshCam = () => {
       if (!X.el || X.el.hidden || (typeof document !== 'undefined' && document.hidden)) return;
       X.el.querySelectorAll('img[data-cam]:not([data-stream])').forEach((im) => {
+        if (!inView(im)) return;
         if (im.closest && im.closest('[data-live]') && im.closest('[data-live]').querySelector('advanced-camera-card')) return; const s = camSrc(im.dataset.cam); if (s && im.getAttribute('src') !== s) im.src = s; });
     };
     X.camT = setInterval(refreshCam, 10000);
+    // al volver a ver una cámara (desplazando), su foto se pide enseguida en vez de esperar la vuelta de 10 s
+    if (el && el.addEventListener) el.addEventListener('scroll', () => { clearTimeout(X.camS); X.camS = setTimeout(refreshCam, 250); }, { passive: true, capture: true });
     // las fotos seguidas de iOS: cada 2 s, sólo si la anterior ya cargó (no se apilan pedidos)
     if (IOS) X.fastT = setInterval(() => {
       if (!X.el || X.el.hidden || (typeof document !== 'undefined' && document.hidden)) return;
       X.el.querySelectorAll('img[data-fast]').forEach((im) => {
-        if (!im.complete) return;
+        if (!im.complete || !inView(im)) return;
         const s = camSrc(im.dataset.cam); if (s) im.src = s.replace(/([?&])t=\d+/, `$1t=${Date.now()}`);
       });
     }, 2000);

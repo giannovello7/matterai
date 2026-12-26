@@ -103,7 +103,7 @@ html.with-inicio,body.with-inicio,body.with-inicio .home{background:#161b21}
 .v-clock{display:flex;align-items:center;gap:14px;cursor:pointer}.v-clock b{font-family:var(--f-mono);font-size:46px;font-weight:400;white-space:nowrap}.v-clock span{color:var(--muted);text-transform:capitalize;flex:1}
 /* plano */
 .v-plan{position:relative;width:100%;border-radius:20px;overflow:hidden;background:#181c24;border:1px solid var(--line)}
-.v-plan>svg{position:absolute;inset:0;width:100%;height:100%}
+.v-plan>svg,.v-pz>svg{position:absolute;inset:0;width:100%;height:100%}
 .v-plan.empty{aspect-ratio:.7;display:grid;place-items:center;text-align:center;color:var(--muted);padding:20px}
 .v-hit{fill:transparent;stroke:transparent;stroke-width:3;cursor:pointer;transition:fill .2s,stroke .2s}
 .v-hit:hover{fill:rgba(242,183,102,.08);stroke:rgba(242,183,102,.45)}
@@ -1351,3 +1351,18 @@ html.mae-ed.mae-light,html.mae-ed.mae-light body{background:#f2f3f5!important}
 svg.i.sp{animation:v-spin 1.4s linear infinite;transform-origin:50% 50%}
 .v-pw,.v-lt .v-bic,.v-pin{transition:background-color .35s ease,color .35s ease,box-shadow .35s ease}
 @media (prefers-reduced-motion: reduce){.v-cov.mv .v-pos i,.v-gate.mv svg,.v-lk.mv svg,svg.i.sp{animation:none}.v-pos i{transition:none}}
+
+/* ── Plano: pellizcar para agrandar; con un dedo se mueve (agrandado). Los carteles no crecen. ── */
+.v-plan{touch-action:pan-y}
+.v-plan.pzd{touch-action:none}
+.v-pz{position:absolute;inset:0;transform-origin:0 0;will-change:transform}
+.v-pz .v-pin{scale:calc(1 / var(--pzs,1))}
+.v-pzx{position:absolute;top:10px;left:10px;z-index:5;width:34px;height:34px;padding:8px;border:0;border-radius:50%;background:rgba(18,22,29,.8);color:#fff;display:none;place-items:center;cursor:pointer}
+.v-pzx svg{width:100%;height:100%}
+.v-plan.pzd .v-pzx{display:grid}
+.vista.editing .v-plan{touch-action:auto}
+
+/* ── Mantener apretado un ambiente del plano: brillo y color ahí mismo ── */
+.v-lcols{display:flex;gap:8px;flex-wrap:wrap;padding:8px 2px 2px}
+.v-lcol{width:30px;height:30px;border-radius:50%;border:2px solid rgba(255,255,255,.25);background:var(--c);cursor:pointer;padding:0}
+.v-lcol:active{transform:scale(.92)}
