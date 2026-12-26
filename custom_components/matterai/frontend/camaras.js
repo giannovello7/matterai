@@ -113,6 +113,7 @@
   .zcol{display:flex;flex-direction:column;gap:8px}
   .zcol .b{touch-action:none}
   .pset{display:flex;gap:6px;flex-wrap:wrap;max-width:260px}
+  .pvia{margin:0 0 6px;font-size:12.5px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.8)}
   .pset button{border:0;border-radius:999px;padding:6px 11px;background:rgba(0,0,0,.55);color:#fff;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
   .vol{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(0,0,0,.55);font-size:12px;font-weight:600;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
   .vol input{width:110px;accent-color:#f2b766}
@@ -159,14 +160,15 @@
     setConfig(c) {
       // cada cámara: 'camera.x' o { entity, fit }. fit: 'contain' (entera, con bordes si hace falta), 'cover' (llena y
       // recorta) o 'fill' (estira: para las grabadoras que mandan la imagen angosta, p. ej. 1080P Lite 960x1080)
-      const fit = {};
+      const fit = {}, ptzCfg = {};
       const cams = (c && Array.isArray(c.cameras) ? c.cameras : []).map((x) => {
         if (typeof x === 'string') return x;
         const id = x && (x.camera_entity || x.entity);
         if (id && ['contain', 'cover', 'fill'].includes(x.fit)) fit[id] = x.fit;
+        if (id && typeof x.ptz === 'string') ptzCfg[id] = x.ptz;
         return id;
       }).filter(Boolean);
-      this._cfg = { cameras: [...new Set(cams)], mode: c && c.mode === 'page' ? 'page' : 'card', start: c && c.start, fit };
+      this._cfg = { cameras: [...new Set(cams)], mode: c && c.mode === 'page' ? 'page' : 'card', start: c && c.start, fit, ptz: ptzCfg };
       this.setAttribute('mode', this._cfg.mode);
       const k = this._cfg.cameras.indexOf(this._cfg.start);
       this._i = k >= 0 ? k : 0;
@@ -282,9 +284,30 @@
       // se recalcula sólo si cambió la cámara o el registro de la casa (no en cada cambio de estado)
       const nS = h.states ? Object.keys(h.states).length : 0;
       if (this._ctlC && this._ctlC.id === id && this._ctlC.E === E && this._ctlC.n === nS) return this._ctlC.v;
-      const v = this._ctl0(id, h, E);
+      let v = this._ctl0(id, h, E);
+      v.cam = id;
+      // la misma cámara entrada dos veces (Frigate para ver, la de la marca para mover): { entity, ptz: 'camera.otra' }
+      const to = (this._cfg.ptz || {})[id];
+      if (id && to && E[to] && !v.dirs.length && !v.zoom && !v.presets) { const w = this._ctl0(to, h, E); if (w.dirs.length || w.zoom || w.presets) v = Object.assign(w, { cam: to, via: to }); }
       this._ctlC = { id, E, n: nS, v };
       return v;
+    }
+    /** Frigate con ONVIF: pregunta una vez qué sabe mover esa cámara (frigate/ptz/info) y repinta al saberlo. */
+    _frigatePtz(id, h) {
+      this._fp = this._fp || {};
+      if (id in this._fp) return this._fp[id];
+      this._fp[id] = null;
+      const a = ((h.states || {})[id] || {}).attributes || {};
+      if (!a.camera_name || typeof h.callWS !== 'function') return null;
+      Promise.resolve(h.callWS({ type: 'frigate/ptz/info', instance_id: a.client_id || 'frigate', camera: a.camera_name })).then((r) => {
+        const i = typeof r === 'string' ? JSON.parse(r) : r;
+        const f = (i && i.features) || [];
+        if (!f.includes('pt') && !f.includes('zoom') && !(i && (i.presets || []).length)) return;
+        this._fp[id] = { pt: f.includes('pt'), zoom: f.includes('zoom'), presets: ((i && i.presets) || []).slice(0, 12) };
+        this._ctlC = null; this._padSig = '';
+        if (id === this._cam()) { this._paintChrome(); this._paintPad(); }
+      }).catch(() => { /* Frigate sin PTZ o viejo */ });
+      return null;
     }
     _ctl0(id, h, E) {
       const S = h.states || {}, me = E[id] || {};
@@ -301,8 +324,11 @@
         Object.keys(KEYS).forEach((k) => { if (!out.btn[k] && KEYS[k].test(t)) out.btn[k] = e.entity_id; });
       });
       if (!out.btn.up && !out.btn.left && me.platform === 'onvif') out.onvif = true;
-      out.dirs = ['up', 'down', 'left', 'right'].filter((k) => out.btn[k] || out.onvif);
-      out.zoom = !!(out.btn.zin || out.btn.zout || out.onvif);
+      const fp = !out.btn.up && !out.btn.left && me.platform === 'frigate' ? this._frigatePtz(id, h) : null;
+      if (fp) { out.frigate = true; out.btn.stop = 'frigate'; }
+      out.dirs = ['up', 'down', 'left', 'right'].filter((k) => out.btn[k] || out.onvif || (fp && fp.pt));
+      out.zoom = !!(out.btn.zin || out.btn.zout || out.onvif || (fp && fp.zoom));
+      if (fp && fp.presets.length) out.presets = { frigate: true, options: fp.presets };
       // posiciones guardadas: un select del mismo equipo con «preset» (Reolink, Tapo…)
       const ps = sib.find((e) => e.entity_id.startsWith('select.') && /preset|posici/.test(txt(e)) && S[e.entity_id]);
       if (ps) { const o = (S[ps.entity_id].attributes || {}).options || []; if (o.length) out.presets = { id: ps.entity_id, options: o.slice(0, 12) }; }
@@ -321,8 +347,9 @@
       this._ptzStop();
       const ONV = { up: { tilt: 'UP' }, down: { tilt: 'DOWN' }, left: { pan: 'LEFT' }, right: { pan: 'RIGHT' }, zin: { zoom: 'ZOOM_IN' }, zout: { zoom: 'ZOOM_OUT' } };
       const once = () => {
-        if (c.btn[k]) this._call('button', 'press', { entity_id: c.btn[k] });
-        else if (c.onvif && ONV[k]) this._call('onvif', 'ptz', Object.assign({ entity_id: id, move_mode: 'ContinuousMove', continuous_duration: 0.5, speed: 0.5 }, ONV[k]));
+        if (c.frigate) this._call('frigate', 'ptz', { entity_id: c.cam || id, action: k === 'zin' || k === 'zout' ? 'zoom' : 'move', argument: { zin: 'in', zout: 'out' }[k] || k });
+        else if (c.btn[k]) this._call('button', 'press', { entity_id: c.btn[k] });
+        else if (c.onvif && ONV[k]) this._call('onvif', 'ptz', Object.assign({ entity_id: c.cam || id, move_mode: 'ContinuousMove', continuous_duration: 0.5, speed: 0.5 }, ONV[k]));
       };
       once();
       this._ptzK = k;
@@ -334,13 +361,15 @@
       if (!this._ptzT) return;
       clearInterval(this._ptzT); this._ptzT = null; this._ptzK = null;
       const c = this._ctl(this._cam());
-      if (c.btn.stop) this._call('button', 'press', { entity_id: c.btn.stop });
-      else if (c.onvif) this._call('onvif', 'ptz', { entity_id: this._cam(), move_mode: 'Stop' });
+      if (c.frigate) this._call('frigate', 'ptz', { entity_id: c.cam || this._cam(), action: 'stop' });
+      else if (c.btn.stop) this._call('button', 'press', { entity_id: c.btn.stop });
+      else if (c.onvif) this._call('onvif', 'ptz', { entity_id: c.cam || this._cam(), move_mode: 'Stop' });
       this._paintPad();
     }
     _presetGo(v) {
       const c = this._ctl(this._cam());
-      if (c.presets && v) this._call('select', 'select_option', { entity_id: c.presets.id, option: v });
+      if (c.presets && v && c.presets.frigate) this._call('frigate', 'ptz', { entity_id: c.cam || this._cam(), action: 'preset', argument: v });
+      else if (c.presets && v) this._call('select', 'select_option', { entity_id: c.presets.id, option: v });
     }
     /** El video de adentro del reproductor (para el volumen del sonido en vivo). */
     _video() {
@@ -353,13 +382,15 @@
       const id = this._cam(), c = this._ctl(id), S = (this._hass || {}).states || {};
       const spk = c.speaker && S[c.speaker], a = (spk && spk.attributes) || {};
       // sin volver a armarlo si no cambió (así no se corta el arrastre del volumen)
-      const sig = JSON.stringify([id, c.dirs, c.zoom, c.presets, c.speaker, this._muted, this._ptzK, !!spk]);
+      const sig = JSON.stringify([id, c.dirs, c.zoom, c.presets, c.speaker, this._muted, this._ptzK, !!spk, c.via]);
       pd.hidden = false;
       if (sig === this._padSig) { const r = pd.querySelector('[data-spk]'); if (r && spk && document.activeElement !== r && this.shadowRoot.activeElement !== r) r.value = spk.state; return; }
       this._padSig = sig;
       const db = (k, cls, label) => `<button class="b ${cls}${this._ptzK === k ? ' on' : ''}" data-ptz="${k}" aria-label="${label}">${ic(k)}</button>`;
       const dir = (k) => (c.dirs.includes(k) ? k : null);
-      pd.innerHTML = `${c.dirs.length ? `<div class="cross">${dir('up') ? db('up', 'u', 'Arriba') : ''}${dir('left') ? db('left', 'l', 'Izquierda') : ''}${dir('right') ? db('right', 'r', 'Derecha') : ''}${dir('down') ? db('down', 'd', 'Abajo') : ''}</div>` : ''}
+      const nm = (e) => esc(((S[e] || {}).attributes || {}).friendly_name || e.split('.')[1].replace(/_/g, ' '));
+      const viaH = c.via ? `<p class="pvia">Se mueve con ${nm(c.via)}</p>` : '';
+      pd.innerHTML = `${viaH}${c.dirs.length ? `<div class="cross">${dir('up') ? db('up', 'u', 'Arriba') : ''}${dir('left') ? db('left', 'l', 'Izquierda') : ''}${dir('right') ? db('right', 'r', 'Derecha') : ''}${dir('down') ? db('down', 'd', 'Abajo') : ''}</div>` : ''}
         ${c.zoom ? `<div class="zcol">${c.btn.zin || c.onvif ? db('zin', '', 'Acercar') : ''}${c.btn.zout || c.onvif ? db('zout', '', 'Alejar') : ''}</div>` : ''}
         ${c.presets ? `<div class="pset">${c.presets.options.map((o) => `<button data-a="preset" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}
         ${!this._muted && !IOS ? '<label class="vol">Sonido<input type="range" min="0" max="100" step="5" data-lvol value="' + Math.round(((this._vol != null ? this._vol : 1)) * 100) + '"></label>' : ''}
