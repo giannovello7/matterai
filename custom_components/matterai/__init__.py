@@ -139,6 +139,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     rt["avisos"] = Avisos(hass)
     await rt["avisos"].async_load()
     rt["avisos"].start()
+    # el aviso fijo con el estado de la casa (portón abierto, alarma armada…) en los celulares que lo prenden
+    from .estado import EstadoFijo  # noqa: PLC0415
+
+    rt["estado"] = EstadoFijo(hass)
+    rt["estado"].start()
+    entry.async_on_unload(rt["estado"].stop)
     async_register_service(hass)
     from datetime import timedelta  # noqa: PLC0415
 
